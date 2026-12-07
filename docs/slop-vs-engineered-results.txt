@@ -1,0 +1,15 @@
+﻿
+> fish-supplier-order-tracker@1.0.0 compare
+> node --test test/slop-comparison.test.js
+
+✔ comparison: slop fails validation while engineered passes (2.8528ms)
+✔ comparison: slop trusts browser amount while engineered uses server data (2.163ms)
+✔ comparison: slop contains hard-coded secret (3.1862ms)
+ℹ tests 3
+ℹ suites 0
+ℹ pass 3
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 193.9649

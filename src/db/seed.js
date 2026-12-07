@@ -1,4 +1,5 @@
 import bcrypt from "bcryptjs";
+import crypto from "node:crypto";
 import { openDatabase, initializeSchema, runTransaction } from "./database.js";
 
 const db = openDatabase();
@@ -76,7 +77,7 @@ const seed = () => runTransaction(db, () => {
   }
 
   const customerIds = db.prepare("SELECT id FROM users WHERE role='customer'").all().map((row) => row.id);
-  const insertOrder = db.prepare("INSERT INTO orders (customer_id,supplier_id,status,delivery_address,subtotal,delivery_fee,total) VALUES (?,?,?,?,?,?,?)");
+  const insertOrder = db.prepare("INSERT INTO orders (customer_id,supplier_id,status,order_code,delivery_address,subtotal,delivery_fee,total) VALUES (?,?,?,?,?,?,?,?)");
   const insertItem = db.prepare("INSERT INTO order_items (order_id,product_id,quantity,unit_price,subtotal) VALUES (?,?,?,?,?)");
   const insertDelivery = db.prepare("INSERT INTO deliveries (order_id,personnel_id,status,distance_km,estimated_minutes) VALUES (?,?,?,?,?)");
   const insertPayment = db.prepare("INSERT INTO payments (order_id,provider,provider_reference,amount,currency,status) VALUES (?,?,?,?,?,?)");
@@ -88,11 +89,15 @@ const seed = () => runTransaction(db, () => {
     const quantity = 1 + (i % 4);
     const subtotal = Number((quantity * product.price).toFixed(2));
     const fee = i % 2 === 0 ? 80 : 60;
-    const order = insertOrder.run(customerIds[(i - 1) % customerIds.length], product.supplier_id, i % 5 === 0 ? "delivered" : "pending", `Fictional Delivery Address ${i}, Dagupan City`, subtotal, fee, subtotal + fee);
+    const statuses = ["pending", "confirmed", "preparing", "ready", "delivered", "in_transit", "cancelled"];
+    const orderStatus = statuses[(i - 1) % statuses.length];
+    const orderCode = `FSH-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
+    const order = insertOrder.run(customerIds[(i - 1) % customerIds.length], product.supplier_id, orderStatus, orderCode, `Fictional Delivery Address ${i}, Dagupan City, Pangasinan`, subtotal, fee, subtotal + fee);
     const orderId = Number(order.lastInsertRowid);
     insertItem.run(orderId, product.id, quantity, product.price, subtotal);
     insertDelivery.run(orderId, i % 5 === 0 ? deliveryIds[(i - 1) % deliveryIds.length] : null, i % 5 === 0 ? "delivered" : "pending", 2 + (i % 8), 15 + i);
-    insertPayment.run(orderId, "xendit", `SIM-TEST-${String(i).padStart(6, "0")}`, subtotal + fee, "PHP", i % 5 === 0 ? "paid" : "pending");
+    const paymentStatus = i % 7 === 0 ? "expired" : i % 5 === 0 ? "paid" : i % 11 === 0 ? "failed" : "pending";
+    insertPayment.run(orderId, "xendit", `SIM-TEST-${String(i).padStart(6, "0")}`, subtotal + fee, "PHP", paymentStatus);
   }
 
   const insertTransaction = db.prepare(

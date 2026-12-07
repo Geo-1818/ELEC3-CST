@@ -5,10 +5,11 @@
   "type": "module",
   "scripts": {
     "prestart": "npm install",
-    "start": "node src/server.js",
+    "start": "node --env-file=.env src/server.js",
     "dev": "node --watch --env-file=.env src/server.js",
     "seed": "node src/db/seed.js",
-    "test": "node --test"
+    "test": "node --test",
+    "compare": "node --test test/slop-comparison.test.js"
   },
   "dependencies": {
     "bcryptjs": "^3.0.2",

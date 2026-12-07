@@ -316,6 +316,25 @@ async function renderDashboard() {
         api("/api/inventory"),
         state.user.role === "admin" ? api("/api/users") : Promise.resolve([])
       ]);
+      const today = new Date().toISOString().slice(0, 10);
+      let daily = null;
+      try { daily = await api(`/api/reports/daily?date=${today}`); } catch {}
+      if (daily) {
+        recent.insertAdjacentHTML("beforeend", `<div class="panel-body"><strong>Daily summary (${escapeHtml(today)})</strong><div class="summary-row"><span>Orders / kilos</span><strong>${daily.orderCount} / ${daily.totalKilos}</strong></div><div class="summary-row"><span>Revenue</span><strong>${peso(daily.revenue)}</strong></div><div class="summary-row"><span>Paid / unpaid</span><strong>${daily.paid} / ${daily.unpaid}</strong></div><button class="btn btn-secondary btn-small" id="dailyCsv">Download daily CSV</button></div>`);
+        document.querySelector("#dailyCsv")?.addEventListener("click", async () => {
+          try {
+            const response = await fetch(`/api/reports/daily.csv?date=${today}`, { headers: { Authorization: `Bearer ${state.token}` } });
+            if (!response.ok) throw new Error("CSV export failed");
+            const blob = await response.blob();
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement("a");
+            link.href = url;
+            link.download = `daily-${today}.csv`;
+            link.click();
+            URL.revokeObjectURL(url);
+          } catch (error) { toast(error.message, "error"); }
+        });
+      }
       const low = inventory.filter((item) => Number(item.low_stock)).length;
       metrics.innerHTML = metricCard("▦", summary.productCount, "Products")
         + metricCard("▤", summary.orderCount, "Total orders")
@@ -436,6 +455,7 @@ async function renderCart() {
         <div class="field"><label for="deliveryAddress">Delivery address</label><textarea id="deliveryAddress" name="deliveryAddress" placeholder="House, street, city"></textarea></div>
         <div class="field"><label for="deliveryFee">Delivery fee</label><input id="deliveryFee" type="number" min="0" step="1" value="80"></div>
         <div id="cartSummary"></div>
+        <p class="stock">Test mode - no real money</p>
         <button class="btn btn-block" id="submitOrder" type="button">Place order</button>
       </div></aside>
     </div>`;
@@ -460,7 +480,7 @@ function renderCartItems() {
     <div class="cart-item">
       <div class="avatar">F</div>
       <div><strong>${escapeHtml(item.name)}</strong><small>${peso(item.price)} / ${escapeHtml(item.unit || "kg")}</small></div>
-      <div class="quantity"><button class="text-button" data-cart-minus="${item.productId}" type="button">−</button><input aria-label="Quantity" data-cart-quantity="${item.productId}" type="number" min="1" value="${item.quantity}"><button class="text-button" data-cart-plus="${item.productId}" type="button">+</button></div>
+      <div class="quantity"><button class="text-button" data-cart-minus="${item.productId}" type="button">−</button><input aria-label="Quantity in kilograms" data-cart-quantity="${item.productId}" type="number" min="0.5" step="0.5" value="${item.quantity}"><button class="text-button" data-cart-plus="${item.productId}" type="button">+</button></div>
       <strong class="cart-total">${peso(item.price * item.quantity)}</strong>
     </div>`).join("");
   container.querySelectorAll("[data-cart-minus]").forEach((button) => button.addEventListener("click", () => updateCartQuantity(Number(button.dataset.cartMinus), -1)));
@@ -472,7 +492,7 @@ function renderCartItems() {
 function setCartQuantity(productId, quantity) {
   const item = state.cart.find((cartItem) => cartItem.productId === productId);
   if (!item) return;
-  if (!Number.isInteger(quantity) || quantity < 1) quantity = 1;
+  if (!Number.isFinite(quantity) || quantity < 0.5) quantity = 0.5;
   if (quantity > item.quantityAvailable) quantity = item.quantityAvailable;
   item.quantity = quantity;
   localStorage.setItem("fishCart", JSON.stringify(state.cart));
@@ -585,6 +605,7 @@ async function openOrderDetails(orderId) {
         <div class="modal-head"><h2>Order #${order.id}</h2><button class="text-button" data-close-modal type="button">Close</button></div>
         <div class="modal-body">
           <div class="summary-row"><span>Status</span><span class="status ${escapeHtml(order.status)}">${statusLabel(order.status)}</span></div>
+          <div class="summary-row"><span>Order code</span><strong>${escapeHtml(order.order_code || `FSH-${order.id}`)}</strong></div>
           <div class="timeline">${statuses.map((status, index) => `<div class="timeline-step ${index <= currentIndex ? "done" : ""}">${statusLabel(status)}</div>`).join("")}</div>
           <div class="summary-row"><span>Address</span><strong>${escapeHtml(order.delivery_address)}</strong></div>
           <div class="table-wrap"><table><thead><tr><th>Item</th><th>Qty</th><th>Price</th><th>Subtotal</th></tr></thead><tbody>
@@ -592,6 +613,8 @@ async function openOrderDetails(orderId) {
           </tbody></table></div>
           <div class="summary-row"><span>Delivery fee</span><strong>${peso(order.delivery_fee)}</strong></div>
           <div class="summary-row total"><span>Total</span><span>${peso(order.total)}</span></div>
+          <div class="summary-row"><span>Payment status</span><span class="status ${escapeHtml(order.payment?.status || "pending")}">${statusLabel(order.payment?.status || "pending")}</span></div>
+          <div class="summary-row"><span>Payment reference</span><strong>${escapeHtml(order.payment?.provider_reference || "Not generated")}</strong></div>
         </div>
       </section>`;
     document.body.appendChild(modal);
