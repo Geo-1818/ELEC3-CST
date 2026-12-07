@@ -144,6 +144,7 @@ a { color: inherit; }
 .page-head h1 { margin: 0 0 5px; font-size: 27px; letter-spacing: -.02em; }
 .page-head p { margin: 0; color: var(--muted); font-size: 14px; }
 
+
 .metric-grid { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 16px; margin-bottom: 20px; }
 .metric-card { display: flex; align-items: center; gap: 14px; min-height: 112px; border: 1px solid var(--line); border-radius: 11px; background: var(--card); padding: 18px; }
 .metric-icon { width: 46px; height: 46px; display: grid; place-items: center; flex: 0 0 auto; border-radius: 10px; background: #edf5f8; color: var(--ocean); font-size: 20px; }

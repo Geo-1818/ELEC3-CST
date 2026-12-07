@@ -278,6 +278,7 @@ async function loadSession() {
   }
 }
 
+
 function metricCard(icon, value, label) {
   return `<article class="metric-card"><div class="metric-icon">${icon}</div><div><strong>${escapeHtml(value)}</strong><span>${escapeHtml(label)}</span></div></article>`;
 }
