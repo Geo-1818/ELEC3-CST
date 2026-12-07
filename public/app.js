@@ -275,6 +275,7 @@ async function loadSession() {
     return true;
   } catch {
     return false;
+ 
   }
 }
 
