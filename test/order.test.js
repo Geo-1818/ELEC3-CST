@@ -17,7 +17,7 @@ describe("calculateOrderTotals", () => {
 describe("validateOrderItems", () => {
   test("accepts valid items", () => assert.deepEqual(validateOrderItems([{ productId: 1, quantity: 2 }]), [{ productId: 1, quantity: 2 }]));
   test("rejects empty items", () => assert.throws(() => validateOrderItems([]), /required/));
-  test("rejects zero quantity", () => assert.throws(() => validateOrderItems([{ productId: 1, quantity: 0 }]), /0\.5 kg/));
+  test("rejects zero quantity", () => assert.throws(() => validateOrderItems([{ productId: 1, quantity: 0 }]), /positive/));
 });
 
 describe("transitionOrder", () => {

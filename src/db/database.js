@@ -98,16 +98,12 @@ export function initializeSchema(db) {
       estimated_minutes INTEGER,
       assigned_at TEXT,
       delivered_at TEXT
-      ,
-      suggested_fee REAL NOT NULL DEFAULT 0
     );
     CREATE TABLE IF NOT EXISTS payments (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       order_id INTEGER NOT NULL UNIQUE REFERENCES orders(id),
       provider TEXT NOT NULL DEFAULT 'xendit',
       provider_reference TEXT UNIQUE,
-      provider_invoice_id TEXT,
-      provider_event_id TEXT UNIQUE,
       amount REAL NOT NULL CHECK(amount >= 0),
       currency TEXT NOT NULL DEFAULT 'PHP',
       status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','paid','failed','cancelled','expired')),
@@ -136,36 +132,7 @@ export function initializeSchema(db) {
     CREATE INDEX IF NOT EXISTS idx_orders_customer ON orders(customer_id);
     CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status);
     CREATE INDEX IF NOT EXISTS idx_inventory_quantity ON inventory(quantity);
-    CREATE TABLE IF NOT EXISTS order_status_history (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      order_id INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
-      from_status TEXT,
-      to_status TEXT NOT NULL,
-      changed_by INTEGER REFERENCES users(id),
-      changed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-      reason TEXT
-    );
-    CREATE TABLE IF NOT EXISTS delivery_status_history (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      delivery_id INTEGER NOT NULL REFERENCES deliveries(id) ON DELETE CASCADE,
-      from_status TEXT,
-      to_status TEXT NOT NULL,
-      changed_by INTEGER REFERENCES users(id),
-      changed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-    );
   `);
-
-  const ensureColumn = (table, column, definition) => {
-    const columns = db.prepare(`PRAGMA table_info(${table})`).all();
-    if (!columns.some((row) => row.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
-  };
-  ensureColumn("orders", "order_code", "TEXT");
-  ensureColumn("orders", "paid_amount", "REAL NOT NULL DEFAULT 0");
-  ensureColumn("deliveries", "suggested_fee", "REAL NOT NULL DEFAULT 0");
-  ensureColumn("payments", "provider_invoice_id", "TEXT");
-  ensureColumn("payments", "provider_event_id", "TEXT");
-  ensureColumn("products", "price_per_kg", "REAL");
-  db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_order_code ON orders(order_code)");
 }
 
 export function runTransaction(db, work) {

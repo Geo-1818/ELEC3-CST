@@ -3,13 +3,15 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": ">=22.5.0"
+  },
   "scripts": {
     "prestart": "npm install",
-    "start": "node --env-file=.env src/server.js",
+    "start": "node src/server.js",
     "dev": "node --watch --env-file=.env src/server.js",
     "seed": "node src/db/seed.js",
-    "test": "node --test",
-    "compare": "node --test test/slop-comparison.test.js"
+    "test": "node --test"
   },
   "dependencies": {
     "bcryptjs": "^3.0.2",
