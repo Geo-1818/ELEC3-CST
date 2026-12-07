@@ -11,4 +11,8 @@ if (userCount === 0) {
 
 const app = createApp(db);
 const port = Number(process.env.PORT) || 3000;
-app.listen(port, () => console.log(`Fish Supplier Tracker listening on http://localhost:${port}`));
+const host = "0.0.0.0";
+
+app.listen(port, host, () => {
+  console.log(`Fish Supplier Tracker listening on http://${host}:${port}`);
+});
