@@ -355,12 +355,23 @@ async function renderCatalog() {
     <div class="page-head"><div><h1>Fish Catalog</h1><p>Browse available seafood and add items to your cart</p></div>
       ${state.user.role === "customer" ? `<button class="btn" id="openCart">View cart (${state.cart.reduce((sum, item) => sum + item.quantity, 0)})</button>` : ""}
     </div>
+    <section class="shop-hero">
+      <div class="shop-hero-copy">
+        <span class="shop-hero-label">Fresh from the coast</span>
+        <h2>Seafood worth bringing home.</h2>
+        <p>Fresh, carefully handled selections for everyday meals and bulk orders.</p>
+        <button class="btn shop-hero-button" type="button" id="shopNowButton">Shop seafood</button>
+      </div>
+    </section>
     <div class="toolbar">
       <div class="search"><input id="productSearch" type="search" placeholder="Search fish or description"></div>
       <select class="filter-select" id="categoryFilter"><option value="all">All categories</option></select>
     </div>
     <div id="productGrid" class="product-grid"><div class="loading"><div class="spinner"></div></div></div>`;
   document.querySelector("#openCart")?.addEventListener("click", () => location.hash = "#/cart");
+  document.querySelector("#shopNowButton")?.addEventListener("click", () => {
+    document.querySelector("#productSearch")?.focus();
+  });
   try {
     const [products, categories] = await Promise.all([
       api("/api/products"),
