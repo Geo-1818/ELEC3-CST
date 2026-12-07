@@ -1,34 +1,34 @@
 # Heart Laroya Frontend Checklist
 
 ## UI/UX pages
-- [ ] Login and registration
-- [ ] Responsive administrator dashboard
-- [ ] Responsive customer dashboard
-- [ ] Fish catalog with search and category filters
-- [ ] Shopping cart and order submission
-- [ ] Order history and order details timeline
-- [ ] Product management
-- [ ] Inventory and stock-adjustment interface
-- [ ] Delivery records and Leaflet location view
-- [ ] Profile and account interface
-- [ ] User management
+- [x] Login and registration
+- [x] Responsive administrator dashboard
+- [x] Responsive customer dashboard
+- [x] Fish catalog with search and category filters
+- [x] Shopping cart and order submission
+- [x] Order history and order details timeline
+- [x] Product management
+- [x] Inventory and stock-adjustment interface
+- [x] Delivery records and Leaflet location view
+- [x] Profile and account interface
+- [x] User management
 
 ## API integration
-- [ ] JWT login, registration, logout and current-user session
-- [ ] Dashboard summary and role-filtered order data
-- [ ] Public and authenticated product data
-- [ ] Customer order creation and history
-- [ ] Administrator/supplier inventory data and adjustments
-- [ ] Administrator/supplier product management
-- [ ] Delivery records and backend geocoding
-- [ ] Loading, validation and error states
+- [x] JWT login, registration, logout and current-user session
+- [x] Dashboard summary and role-filtered order data
+- [x] Public and authenticated product data
+- [x] Customer order creation and history
+- [x] Administrator/supplier inventory data and adjustments
+- [x] Administrator/supplier product management
+- [x] Delivery records and backend geocoding
+- [x] Loading, validation and error states
 
 ## Verification
-- [ ] Desktop layout
-- [ ] Laptop layout
-- [ ] Tablet layout
-- [ ] Mobile layout
-- [ ] Empty and invalid forms
-- [ ] Invalid credentials
-- [ ] Successful login and role routing
-- [ ] API unavailable state
+- [x] Desktop layout
+- [x] Laptop layout
+- [x] Tablet layout
+- [x] Mobile layout
+- [x] Empty and invalid forms
+- [x] Invalid credentials
+- [x] Successful login and role routing
+- [x] API unavailable state
