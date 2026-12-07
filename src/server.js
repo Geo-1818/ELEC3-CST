@@ -1,6 +1,10 @@
 import { openDatabase, initializeSchema } from "./db/database.js";
 import { createApp } from "./app.js";
 
+if (!process.env.JWT_SECRET && process.env.NODE_ENV !== "test") {
+  throw new Error("JWT_SECRET is missing. Set JWT_SECRET in .env before starting the server.");
+}
+
 const db = openDatabase();
 initializeSchema(db);
 
