@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AI Slop vs Engineered Comparison</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <main class="content" style="max-width:1100px;margin:auto;padding:32px">
+    <p class="eyebrow">Case Study Evidence</p>
+    <h1>AI Slop vs. Engineered FishTrack</h1>
+    <p>The before version is a reconstructed baseline for comparison because the historical unreviewed AI output was not retained. It is intentionally not deployed.</p>
+    <section class="card">
+      <h2>Before and after evidence</h2>
+      <p>Desktop/mobile screenshot capture is pending interactive presentation access. Source baselines and the engineered workflow are documented in <code>ai-slop/</code> and <code>docs/screenshots/ai-comparison/</code>.</p>
+    </section>
+    <section class="card">
+      <h2>Feature comparison</h2>
+      <div style="overflow:auto">
+      <table class="data-table"><thead><tr><th>Category</th><th>Before</th><th>Engineered</th></tr></thead><tbody>
+        <tr><td>Code structure</td><td>Single-page unreviewed mock</td><td>Express routes, middleware, services and SQLite modules</td></tr>
+        <tr><td>Readability</td><td>Limited labels and no modular intent</td><td>Named modules, role-aware UI and consistent components</td></tr>
+        <tr><td>Validation</td><td>Browser-only or absent</td><td>Server and browser validation</td></tr>
+        <tr><td>Error handling</td><td>Generic or silent failures</td><td>Consistent JSON errors and visible UI messages</td></tr>
+        <tr><td>Security</td><td>No role trust boundary</td><td>bcrypt, JWT, role middleware and webhook verification</td></tr>
+        <tr><td>Accessibility</td><td>Not specified</td><td>Semantic labels, live status and keyboard-visible controls</td></tr>
+        <tr><td>Responsiveness</td><td>Desktop-oriented</td><td>Responsive shell and mobile navigation</td></tr>
+        <tr><td>Performance</td><td>No cache or query structure</td><td>Prepared SQL and external API caches</td></tr>
+        <tr><td>Tests</td><td>No automated tests</td><td>Node built-in tests for business, API and external behavior</td></tr>
+        <tr><td>Documentation</td><td>None</td><td>API, architecture, database, testing and course-topic docs</td></tr>
+      </tbody></table>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

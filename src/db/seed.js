@@ -4,6 +4,10 @@ import { openDatabase, initializeSchema, runTransaction } from "./database.js";
 const db = openDatabase();
 initializeSchema(db);
 
+if (process.env.SEED_RESET !== "1" && db.prepare("SELECT COUNT(*) AS count FROM users").get().count > 0) {
+  console.log("Seed skipped: database already contains users. Set SEED_RESET=1 to replace seeded data.");
+  db.close();
+} else {
 const clear = () => runTransaction(db, () => {
   db.exec(`
     DELETE FROM audit_logs;
@@ -20,7 +24,7 @@ const clear = () => runTransaction(db, () => {
     DELETE FROM users;
   `);
 });
-clear();
+if (process.env.SEED_RESET === "1") clear();
 
 const passwordHash = bcrypt.hashSync("TestPass123!", 10);
 const insertUser = db.prepare("INSERT INTO users (name,email,password_hash,role,phone,address) VALUES (?,?,?,?,?,?)");
@@ -115,3 +119,5 @@ const seed = () => runTransaction(db, () => {
 
 seed();
 console.log("Seed complete: 80 users, 20+ records in each main table.");
+db.close();
+}

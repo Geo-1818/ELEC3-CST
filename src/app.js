@@ -4,7 +4,7 @@ import helmet from "helmet";
 import jwt from "jsonwebtoken";
 import bcrypt from "bcryptjs";
 import crypto from "node:crypto";
-import { authenticate, authorize } from "./middleware/auth.js";
+import { authenticate, authorize, getJwtSecret } from "./middleware/auth.js";
 import { errorHandler } from "./middleware/error.js";
 import { requestLogger } from "./middleware/logger.js";
 import { badRequest, notFound, forbidden } from "./utils/errors.js";
@@ -25,16 +25,16 @@ export function createApp(db) {
 
   app.post("/api/auth/register", (req, res, next) => {
     try {
-      const { name, email, password, role = "customer", phone, address } = req.body;
+      const { name, email, password, phone, address } = req.body;
       if (!name || !email || typeof password !== "string" || password.length < 8) throw badRequest("Name, email and an 8-character password are required");
-      if (!["admin", "supplier", "customer", "delivery"].includes(role)) throw badRequest("Invalid role");
+      const role = "customer";
       if (db.prepare("SELECT id FROM users WHERE email=?").get(email.toLowerCase().trim())) throw badRequest("Email is already registered");
       const result = db.prepare("INSERT INTO users (name,email,password_hash,role,phone,address) VALUES (?,?,?,?,?,?)")
         .run(name.trim(), email.toLowerCase().trim(), bcrypt.hashSync(password, 10), role, phone || null, address || null);
       const user = db.prepare("SELECT id,name,email,role FROM users WHERE id=?").get(Number(result.lastInsertRowid));
       if (role === "supplier") db.prepare("INSERT INTO suppliers (user_id,business_name,address,phone) VALUES (?,?,?,?)")
         .run(user.id, `${name}'s Fish Supply`, address || null, phone || null);
-      const token = jwt.sign({ id: user.id, role: user.role }, process.env.JWT_SECRET || "development-secret", { expiresIn: process.env.JWT_EXPIRES_IN || "8h" });
+      const token = jwt.sign({ id: user.id, role: user.role }, getJwtSecret(), { expiresIn: process.env.JWT_EXPIRES_IN || "8h" });
       res.status(201).json({ token, user });
     } catch (error) { next(error); }
   });
@@ -45,7 +45,7 @@ export function createApp(db) {
       if (!email || !password) throw badRequest("Email and password are required");
       const user = db.prepare("SELECT * FROM users WHERE email=? AND active=1").get(email.toLowerCase().trim());
       if (!user || !bcrypt.compareSync(password, user.password_hash)) throw badRequest("Invalid email or password");
-      const token = jwt.sign({ id: user.id, role: user.role }, process.env.JWT_SECRET || "development-secret", { expiresIn: process.env.JWT_EXPIRES_IN || "8h" });
+      const token = jwt.sign({ id: user.id, role: user.role }, getJwtSecret(), { expiresIn: process.env.JWT_EXPIRES_IN || "8h" });
       res.json({ token, user: { id: user.id, name: user.name, email: user.email, role: user.role } });
     } catch (error) { next(error); }
   });
@@ -59,6 +59,24 @@ export function createApp(db) {
 
   app.get("/api/users", authenticate, authorize("admin"), (_req, res) => {
     res.json(db.prepare("SELECT id,name,email,role,phone,address,active,created_at FROM users ORDER BY id").all());
+  });
+  app.post("/api/users", authenticate, authorize("admin"), (req, res, next) => {
+    try {
+      const { name, email, password, role, phone, address } = req.body;
+      if (!name?.trim() || !email?.trim() || typeof password !== "string" || password.length < 8) {
+        throw badRequest("Name, email and an 8-character password are required");
+      }
+      if (!["admin", "supplier", "customer", "delivery"].includes(role)) throw badRequest("Valid role is required");
+      if (db.prepare("SELECT id FROM users WHERE email=?").get(email.toLowerCase().trim())) throw badRequest("Email is already registered");
+      const result = db.prepare("INSERT INTO users (name,email,password_hash,role,phone,address) VALUES (?,?,?,?,?,?)")
+        .run(name.trim(), email.toLowerCase().trim(), bcrypt.hashSync(password, 10), role, phone || null, address || null);
+      const userId = Number(result.lastInsertRowid);
+      if (role === "supplier") {
+        db.prepare("INSERT INTO suppliers (user_id,business_name,address,phone) VALUES (?,?,?,?)")
+          .run(userId, `${name.trim()}'s Fish Supply`, address || null, phone || null);
+      }
+      res.status(201).json(db.prepare("SELECT id,name,email,role,phone,address,active FROM users WHERE id=?").get(userId));
+    } catch (error) { next(error); }
   });
   app.put("/api/users/:id", authenticate, authorize("admin"), (req, res, next) => {
     const id = Number(req.params.id);
@@ -295,15 +313,19 @@ export function createApp(db) {
     res.type("html").send(`<!doctype html><title>Test Checkout</title><body style="font-family:sans-serif;max-width:420px;margin:40px auto"><h1>Test Xendit Checkout</h1><p><strong>DEMO ONLY - No real money</strong></p><p>Reference: ${reference}</p><p>Amount: PHP ${payment.amount.toFixed(2)}</p><form method="post" action="/api/payments/test-checkout/${reference}/complete"><button>Simulate successful payment</button></form></body>`);
   });
   app.post("/api/payments/test-checkout/:reference/complete", (req, res, next) => {
+    if (process.env.NODE_ENV === "production") return next(badRequest("Test checkout is unavailable in production"));
     const reference = req.params.reference;
     const payment = db.prepare("SELECT * FROM payments WHERE provider_reference=?").get(reference);
     if (!payment) return next(notFound("Payment"));
-    db.prepare("UPDATE payments SET status='paid',updated_at=CURRENT_TIMESTAMP WHERE id=?").run(payment.id);
+    if (payment.status !== "paid") db.prepare("UPDATE payments SET status='paid',updated_at=CURRENT_TIMESTAMP WHERE id=?").run(payment.id);
     res.redirect("/?payment=paid");
   });
   app.post("/api/payments/webhook", (req, res) => {
     const configuredToken = process.env.XENDIT_WEBHOOK_TOKEN;
     const signature = req.headers["x-xendit-signature"] || req.headers["x-webhook-signature"];
+    if (process.env.NODE_ENV === "production" && !configuredToken) {
+      return res.status(503).json({ error: "Payment webhook verification is not configured", code: "WEBHOOK_NOT_CONFIGURED" });
+    }
     if (configuredToken && signature !== configuredToken) return res.status(401).json({ error: "Invalid webhook signature", code: "UNAUTHORIZED" });
     const reference = req.body?.reference || req.body?.external_id;
     const statusMap = { paid: "paid", succeeded: "paid", success: "paid", failed: "failed", cancelled: "cancelled", expired: "expired" };
@@ -311,6 +333,12 @@ export function createApp(db) {
     if (!reference || !status) return res.status(400).json({ error: "Valid payment reference and status are required", code: "VALIDATION_ERROR" });
     const payment = db.prepare("SELECT * FROM payments WHERE provider_reference=?").get(reference);
     if (!payment) return res.status(404).json({ error: "Payment not found", code: "NOT_FOUND" });
+    if (req.body?.amount !== undefined && Number(req.body.amount) !== Number(payment.amount)) {
+      return res.status(400).json({ error: "Payment amount does not match the order", code: "VALIDATION_ERROR" });
+    }
+    if (payment.status === "paid" && status === "paid") {
+      return res.status(200).json({ received: true, reference, status: "paid", duplicate: true });
+    }
     db.prepare("UPDATE payments SET status=?,updated_at=CURRENT_TIMESTAMP WHERE id=?").run(status, payment.id);
     res.status(200).json({ received: true, reference, status });
   });
@@ -334,6 +362,7 @@ export function createApp(db) {
   });
 
   app.use("/architecture", express.static("docs"));
+  app.get("/compare", (_req, res) => res.sendFile("compare.html", { root: "public" }));
   app.use(express.static("public"));
   app.get("/", (_req, res) => res.sendFile("index.html", { root: "public" }));
   app.use((_req, res) => res.status(404).json({ error: "Route not found", code: "NOT_FOUND" }));
