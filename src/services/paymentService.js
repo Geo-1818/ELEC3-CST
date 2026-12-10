@@ -2,13 +2,16 @@ import crypto from "node:crypto";
 import { HttpError } from "../utils/errors.js";
 
 export const xenditMode = () => (process.env.XENDIT_MODE || "sandbox").toLowerCase();
-export const xenditConfigured = () => Boolean(process.env.XENDIT_SECRET_KEY);
+export const xenditConfigured = () => xenditMode() === "sandbox"
+  && /^xnd_development_/i.test(process.env.XENDIT_SECRET_KEY || "");
 export const xenditWebhookConfigured = () => Boolean(process.env.XENDIT_WEBHOOK_TOKEN);
 export const xenditPaymentChannels = Object.freeze(["GCASH", "PAYMAYA", "CREDIT_CARD", "BANK_TRANSFER"]);
 export const isSupportedXenditPaymentChannel = (channel) => xenditPaymentChannels.includes(channel);
 
 export async function createXenditInvoice(order, payment, paymentChannel) {
-  if (!xenditConfigured()) throw new HttpError(503, "Xendit integration is not configured", "PAYMENT_NOT_CONFIGURED");
+  if (!xenditConfigured()) {
+    throw new HttpError(503, "Xendit sandbox integration is not configured", "PAYMENT_NOT_CONFIGURED");
+  }
   if (paymentChannel && !isSupportedXenditPaymentChannel(paymentChannel)) {
     throw new HttpError(400, "Unsupported online payment method", "VALIDATION_ERROR");
   }
@@ -22,6 +25,7 @@ export async function createXenditInvoice(order, payment, paymentChannel) {
         Authorization: `Basic ${Buffer.from(`${process.env.XENDIT_SECRET_KEY}:`).toString("base64")}`,
         "Content-Type": "application/json"
       },
+      signal: AbortSignal.timeout(10000),
       body: JSON.stringify({
         external_id: externalId,
         amount: Number(order.total),

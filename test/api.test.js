@@ -234,7 +234,7 @@ test("payment request reports missing Xendit configuration", async () => {
   assert.equal(response.status, 503);
   const body = await response.json();
   assert.equal(body.code, "PAYMENT_NOT_CONFIGURED");
-  assert.equal(body.error, "Xendit integration is not configured");
+  assert.equal(body.error, "Xendit sandbox integration is not configured");
   process.env.XENDIT_SECRET_KEY = previousKey;
 });
 
@@ -260,33 +260,53 @@ test("customer can only see own deliveries", async () => {
   assert.equal(deliveries[0].delivery_address, "Test Address");
 });
 
-test("customer can confirm only their own active delivery as delivered", async () => {
+test("customer can confirm receipt only for their own active delivery", async () => {
   const ownOrderId = Number(db.prepare("INSERT INTO orders (customer_id,supplier_id,delivery_address) VALUES (?,?,?)")
     .run(1, 1, "Customer delivery").lastInsertRowid);
   db.prepare("INSERT INTO deliveries (order_id,status) VALUES (?,'assigned')").run(ownOrderId);
   const otherCustomerId = Number(db.prepare("INSERT INTO users (name,email,password_hash,role) VALUES (?,?,?,?)")
-    .run("Other Customer", "other-customer@test.local", "hash", "customer").lastInsertRowid);
+    .run("Other Customer", "receipt-other-customer@test.local", "hash", "customer").lastInsertRowid);
   const otherOrderId = Number(db.prepare("INSERT INTO orders (customer_id,supplier_id,delivery_address) VALUES (?,?,?)")
     .run(otherCustomerId, 1, "Other customer delivery").lastInsertRowid);
   db.prepare("INSERT INTO deliveries (order_id,status) VALUES (?,'assigned')").run(otherOrderId);
   const customerToken = jwt.sign({ id: 1, role: "customer" }, process.env.JWT_SECRET);
-  const options = {
+  const otherDeliveryUpdate = await fetch(`${baseUrl}/api/deliveries/${otherOrderId}/status`, {
     method: "PATCH",
     headers: { Authorization: `Bearer ${customerToken}`, "Content-Type": "application/json" },
     body: JSON.stringify({ status: "delivered" })
-  };
+  });
+  assert.equal(otherDeliveryUpdate.status, 403);
 
-  const otherOrderResponse = await fetch(`${baseUrl}/api/deliveries/${otherOrderId}/status`, options);
-  assert.equal(otherOrderResponse.status, 403);
-  assert.equal(db.prepare("SELECT status FROM orders WHERE id=?").get(otherOrderId).status, "pending");
+  const skippedProgressUpdate = await fetch(`${baseUrl}/api/deliveries/${ownOrderId}/status`, {
+    method: "PATCH",
+    headers: { Authorization: `Bearer ${customerToken}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ status: "in_transit" })
+  });
+  assert.equal(skippedProgressUpdate.status, 403);
 
-  const ownOrderResponse = await fetch(`${baseUrl}/api/deliveries/${ownOrderId}/status`, options);
-  assert.equal(ownOrderResponse.status, 200);
+  const deliveryUpdate = await fetch(`${baseUrl}/api/deliveries/${ownOrderId}/status`, {
+    method: "PATCH",
+    headers: { Authorization: `Bearer ${customerToken}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ status: "delivered" })
+  });
+  assert.equal(deliveryUpdate.status, 200);
   assert.equal(db.prepare("SELECT status FROM orders WHERE id=?").get(ownOrderId).status, "delivered");
   assert.equal(db.prepare("SELECT status FROM deliveries WHERE order_id=?").get(ownOrderId).status, "delivered");
+
+  const orderUpdate = await fetch(`${baseUrl}/api/orders/${ownOrderId}/status`, {
+    method: "PATCH",
+    headers: { Authorization: `Bearer ${customerToken}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ status: "cancelled" })
+  });
+  assert.equal(orderUpdate.status, 403);
+  const orderDelete = await fetch(`${baseUrl}/api/orders/${ownOrderId}`, {
+    method: "DELETE",
+    headers: { Authorization: `Bearer ${customerToken}` }
+  });
+  assert.equal(orderDelete.status, 403);
 });
 
-test("supplier can assign an unassigned delivery to an available rider", async () => {
+test("admin confirms and assigns only after supplier marks an order ready", async () => {
   const busyRiderId = Number(db.prepare("INSERT INTO users (name,email,password_hash,role) VALUES (?,?,?,?)")
     .run("Busy Rider", "busy-rider@test.local", "hash", "delivery").lastInsertRowid);
   const availableRiderId = Number(db.prepare("INSERT INTO users (name,email,password_hash,role) VALUES (?,?,?,?)")
@@ -298,9 +318,36 @@ test("supplier can assign an unassigned delivery to an available rider", async (
     .run(1, 1, "Available Rider Delivery").lastInsertRowid);
   db.prepare("INSERT INTO deliveries (order_id,status) VALUES (?,'pending')").run(newOrderId);
 
+  const adminToken = jwt.sign({ id: 2, role: "admin" }, process.env.JWT_SECRET);
   const supplierToken = jwt.sign({ id: 3, role: "supplier" }, process.env.JWT_SECRET);
+  const earlyAssignmentResponse = await fetch(`${baseUrl}/api/deliveries/${newOrderId}/assign`, {
+    method: "PATCH",
+    headers: { Authorization: `Bearer ${adminToken}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ personnelId: availableRiderId })
+  });
+  assert.equal(earlyAssignmentResponse.status, 400);
+  const supplierConfirmResponse = await fetch(`${baseUrl}/api/orders/${newOrderId}/status`, {
+    method: "PATCH",
+    headers: { Authorization: `Bearer ${supplierToken}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ status: "confirmed" })
+  });
+  assert.equal(supplierConfirmResponse.status, 403);
+  const confirmResponse = await fetch(`${baseUrl}/api/orders/${newOrderId}/status`, {
+    method: "PATCH",
+    headers: { Authorization: `Bearer ${adminToken}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ status: "confirmed" })
+  });
+  assert.equal(confirmResponse.status, 200);
+  for (const status of ["preparing", "ready"]) {
+    const statusResponse = await fetch(`${baseUrl}/api/orders/${newOrderId}/status`, {
+      method: "PATCH",
+      headers: { Authorization: `Bearer ${supplierToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ status })
+    });
+    assert.equal(statusResponse.status, 200);
+  }
   const availableResponse = await fetch(`${baseUrl}/api/deliveries/available-personnel`, {
-    headers: { Authorization: `Bearer ${supplierToken}` }
+    headers: { Authorization: `Bearer ${adminToken}` }
   });
   assert.equal(availableResponse.status, 200);
   const riders = await availableResponse.json();
@@ -309,14 +356,20 @@ test("supplier can assign an unassigned delivery to an available rider", async (
   assert.ok(riders.some((rider) => rider.id === provisionedRiderId));
   assert.equal(riders.some((rider) => rider.id === busyRiderId), false);
 
-  const assignmentResponse = await fetch(`${baseUrl}/api/deliveries/${newOrderId}/assign`, {
+  const supplierAssignmentResponse = await fetch(`${baseUrl}/api/deliveries/${newOrderId}/assign`, {
     method: "PATCH",
     headers: { Authorization: `Bearer ${supplierToken}`, "Content-Type": "application/json" },
     body: JSON.stringify({ personnelId: availableRiderId })
   });
+  assert.equal(supplierAssignmentResponse.status, 403);
+  const assignmentResponse = await fetch(`${baseUrl}/api/deliveries/${newOrderId}/assign`, {
+    method: "PATCH",
+    headers: { Authorization: `Bearer ${adminToken}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ personnelId: availableRiderId })
+  });
   assert.equal(assignmentResponse.status, 200);
   assert.equal((await assignmentResponse.json()).personnel_id, availableRiderId);
-  assert.equal(db.prepare("SELECT status FROM orders WHERE id=?").get(newOrderId).status, "confirmed");
+  assert.equal(db.prepare("SELECT status FROM orders WHERE id=?").get(newOrderId).status, "assigned");
 
   const deliveriesResponse = await fetch(`${baseUrl}/api/deliveries`, {
     headers: { Authorization: `Bearer ${supplierToken}` }
@@ -324,7 +377,7 @@ test("supplier can assign an unassigned delivery to an available rider", async (
   const deliveries = await deliveriesResponse.json();
   assert.equal(deliveries.find((delivery) => delivery.order_id === newOrderId).personnel_name, "Available Rider");
   const remainingRiders = await (await fetch(`${baseUrl}/api/deliveries/available-personnel`, {
-    headers: { Authorization: `Bearer ${supplierToken}` }
+    headers: { Authorization: `Bearer ${adminToken}` }
   })).json();
   assert.deepEqual(remainingRiders.map((rider) => rider.id), [provisionedRiderId]);
 
@@ -334,10 +387,30 @@ test("supplier can assign an unassigned delivery to an available rider", async (
   });
   const riderOrders = await riderOrdersResponse.json();
   assert.deepEqual(riderOrders.map((order) => order.id), [newOrderId]);
+  assert.equal(riderOrders[0].delivery_status, "assigned");
+  const skippedDeliveryResponse = await fetch(`${baseUrl}/api/deliveries/${newOrderId}/status`, {
+    method: "PATCH",
+    headers: { Authorization: `Bearer ${riderToken}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ status: "delivered" })
+  });
+  assert.equal(skippedDeliveryResponse.status, 400);
+  const inTransitResponse = await fetch(`${baseUrl}/api/deliveries/${newOrderId}/status`, {
+    method: "PATCH",
+    headers: { Authorization: `Bearer ${riderToken}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ status: "in_transit" })
+  });
+  assert.equal(inTransitResponse.status, 200);
+  const inTransitOrdersResponse = await fetch(`${baseUrl}/api/orders`, {
+    headers: { Authorization: `Bearer ${riderToken}` }
+  });
+  assert.equal((await inTransitOrdersResponse.json())[0].delivery_status, "in_transit");
+  assert.equal(db.prepare("SELECT status FROM orders WHERE id=?").get(newOrderId).status, "in_transit");
   const riderOrderResponse = await fetch(`${baseUrl}/api/orders/${newOrderId}`, {
     headers: { Authorization: `Bearer ${riderToken}` }
   });
-  assert.equal((await riderOrderResponse.json()).delivery.personnel_id, availableRiderId);
+  const riderOrder = await riderOrderResponse.json();
+  assert.equal(riderOrder.delivery.personnel_id, availableRiderId);
+  assert.equal(riderOrder.delivery.status, "in_transit");
   const deliveredResponse = await fetch(`${baseUrl}/api/deliveries/${newOrderId}/status`, {
     method: "PATCH",
     headers: { Authorization: `Bearer ${riderToken}`, "Content-Type": "application/json" },
@@ -452,6 +525,7 @@ test("order confirmation does not deduct stock twice and cancellation restores i
     };
   });
   const customerToken = jwt.sign({ id: 1, role: "customer" }, process.env.JWT_SECRET);
+  const adminToken = jwt.sign({ id: 2, role: "admin" }, process.env.JWT_SECRET);
   const supplierToken = jwt.sign({ id: 3, role: "supplier" }, process.env.JWT_SECRET);
   const stockBefore = db.prepare("SELECT quantity FROM inventory WHERE product_id=1").get().quantity;
   const createResponse = await fetch(`${baseUrl}/api/orders`, {
@@ -469,22 +543,58 @@ test("order confirmation does not deduct stock twice and cancellation restores i
 
   const confirmResponse = await fetch(`${baseUrl}/api/orders/${order.id}/status`, {
     method: "PATCH",
-    headers: { Authorization: `Bearer ${supplierToken}`, "Content-Type": "application/json" },
+    headers: { Authorization: `Bearer ${adminToken}`, "Content-Type": "application/json" },
     body: JSON.stringify({ status: "confirmed" })
   });
   assert.equal(confirmResponse.status, 200);
   assert.equal(db.prepare("SELECT quantity FROM inventory WHERE product_id=1").get().quantity, stockBefore - 2);
 
-  const cancelResponse = await fetch(`${baseUrl}/api/orders/${order.id}/status`, {
+  const conflictingStatusResponse = await fetch(`${baseUrl}/api/orders/${order.id}/status`, {
     method: "PATCH",
     headers: { Authorization: `Bearer ${supplierToken}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ status: "in_transit" })
+  });
+  assert.equal(conflictingStatusResponse.status, 400);
+  assert.equal(db.prepare("SELECT status FROM orders WHERE id=?").get(order.id).status, "confirmed");
+
+  for (const status of ["preparing", "ready"]) {
+    const statusResponse = await fetch(`${baseUrl}/api/orders/${order.id}/status`, {
+      method: "PATCH",
+      headers: { Authorization: `Bearer ${supplierToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ status })
+    });
+    assert.equal(statusResponse.status, 200);
+  }
+
+  const riderId = Number(db.prepare("INSERT INTO users (name,email,password_hash,role) VALUES (?,?,?,?)")
+    .run("Cancellation Test Rider", "cancel-rider@test.local", "hash", "delivery").lastInsertRowid);
+  const assignResponse = await fetch(`${baseUrl}/api/deliveries/${order.id}/assign`, {
+    method: "PATCH",
+    headers: { Authorization: `Bearer ${adminToken}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ personnelId: riderId })
+  });
+  assert.equal(assignResponse.status, 200);
+
+  const cancelResponse = await fetch(`${baseUrl}/api/orders/${order.id}/status`, {
+    method: "PATCH",
+    headers: { Authorization: `Bearer ${adminToken}`, "Content-Type": "application/json" },
     body: JSON.stringify({ status: "cancelled" })
   });
   assert.equal(cancelResponse.status, 200);
   assert.equal(db.prepare("SELECT quantity FROM inventory WHERE product_id=1").get().quantity, stockBefore);
+  const resetDelivery = db.prepare("SELECT status,personnel_id FROM deliveries WHERE order_id=?").get(order.id);
+  assert.equal(resetDelivery.status, "pending");
+  assert.equal(resetDelivery.personnel_id, null);
+  assert.equal(db.prepare("SELECT status FROM payments WHERE order_id=?").get(order.id).status, "cancelled");
+  const lateDeliveryUpdate = await fetch(`${baseUrl}/api/deliveries/${order.id}/status`, {
+    method: "PATCH",
+    headers: { Authorization: `Bearer ${customerToken}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ status: "delivered" })
+  });
+  assert.equal(lateDeliveryUpdate.status, 400);
   const deleteResponse = await fetch(`${baseUrl}/api/orders/${order.id}`, {
     method: "DELETE",
-    headers: { Authorization: `Bearer ${customerToken}` }
+    headers: { Authorization: `Bearer ${adminToken}` }
   });
   assert.equal(deleteResponse.status, 204);
   assert.equal(db.prepare("SELECT quantity FROM inventory WHERE product_id=1").get().quantity, stockBefore);

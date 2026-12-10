@@ -1,6 +1,19 @@
 import { recordCallDuration } from "../middleware/logger.js";
 
 const cache = new Map();
+let nominatimQueue = Promise.resolve();
+let lastNominatimRequestAt = 0;
+
+function fetchNominatim(url) {
+  const request = nominatimQueue.then(async () => {
+    const waitMs = Math.max(0, 1000 - (Date.now() - lastNominatimRequestAt));
+    if (waitMs > 0) await new Promise((resolve) => setTimeout(resolve, waitMs));
+    lastNominatimRequestAt = Date.now();
+    return fetchJson(url);
+  });
+  nominatimQueue = request.then(() => undefined, () => undefined);
+  return request;
+}
 
 async function fetchJson(url, options = {}) {
   const startedAt = Date.now();
@@ -28,7 +41,7 @@ export async function geocodeAddress(address) {
   if (cache.has(key)) return cache.get(key);
   const url = new URL("https://nominatim.openstreetmap.org/search");
   url.search = new URLSearchParams({ q: address, format: "json", limit: "1", countrycodes: "ph" });
-  const data = await fetchJson(url);
+  const data = await fetchNominatim(url);
   if (!Array.isArray(data) || data.length === 0) throw new Error("Address could not be geocoded");
   const result = { latitude: Number(data[0].lat), longitude: Number(data[0].lon), displayName: data[0].display_name };
   cache.set(key, result);

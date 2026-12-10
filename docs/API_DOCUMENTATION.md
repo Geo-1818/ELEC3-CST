@@ -2,6 +2,8 @@
 
 Base URL: `/api`. Errors use `{ "error": "...", "code": "..." }`.
 
+Online invoice creation is sandbox-only. It requires `XENDIT_MODE=sandbox` and a Xendit development-mode secret key (`xnd_development_` prefix); production keys are rejected. Successful checkout responses are marked `testMode: true`.
+
 | Method | Endpoint | Description | Request Body | Success | Required Role |
 |---|---|---|---|---|---|
 | GET | `/api/health` | Service health | None | 200 `{status,service}` | Public |
@@ -27,15 +29,16 @@ Base URL: `/api`. Errors use `{ "error": "...", "code": "..." }`.
 | POST | `/api/orders` | Create order and deduct the purchased quantity from inventory | `{items,deliveryAddress,deliveryFee,paymentMethod}` (`paymentMethod`: `cash_on_delivery` or `online`; defaults to `online`) | 201 order | Customer |
 | GET | `/api/orders` | Role-filtered orders | None | 200 array | Authenticated |
 | GET | `/api/orders/:id` | Order detail | None | 200 order with items | Authorized |
-| PATCH | `/api/orders/:id/status` | Transition order status | `{status,rejectionReason}` | 200 order | Role-appropriate |
-| DELETE | `/api/orders/:id` | Delete eligible order | None | 204 | Customer/Admin |
+| PATCH | `/api/orders/:id/status` | Admin confirms pending orders; suppliers advance confirmed orders through preparing to ready | `{status,rejectionReason}` | 200 order | Admin/Supplier |
+| DELETE | `/api/orders/:id` | Delete eligible order | None | 204 | Admin |
 | GET | `/api/deliveries` | List deliveries | None | 200 array | Authenticated |
-| GET | `/api/deliveries/available-personnel` | List active delivery personnel without an active assignment | None | 200 personnel array | Admin/Supplier |
-| PATCH | `/api/deliveries/:orderId/assign` | Assign rider and confirm order | `{personnelId}` | 200 delivery | Admin/Supplier |
+| GET | `/api/deliveries/available-personnel` | List active delivery personnel without an active assignment | None | 200 personnel array | Admin |
+| PATCH | `/api/deliveries/:orderId/assign` | Assign a rider to an order ready for dispatch | `{personnelId}` | 200 delivery; order moves to assigned | Admin |
+| PATCH | `/api/deliveries/:orderId/status` | Assigned riders advance delivery; owning customer may confirm receipt as delivered | `{status}` | 200 delivery | Assigned Delivery/owning Customer (delivered confirmation only) |
 | GET | `/api/payments` | List payments | None | 200 array | Admin |
 | GET | `/api/payments/online/status` | Read provider integration status | None | 200 status | Admin |
 | GET | `/api/payments/online` | Paginate online payment records | `page`, `limit` | 200 `{records,pagination}` | Admin |
-| POST | `/api/payments/:orderId/request` | Create or return an online Xendit invoice | Optional `{paymentChannel}`: `GCASH`, `PAYMAYA`, `CREDIT_CARD`, or `BANK_TRANSFER` | 201 checkout | Customer/Admin |
+| POST | `/api/payments/:orderId/request` | Create or return an online Xendit sandbox invoice | Optional `{paymentChannel}`: `GCASH`, `PAYMAYA`, `CREDIT_CARD`, or `BANK_TRANSFER` | 201 checkout (`testMode: true`) | Customer/Admin |
 | POST | `/api/payments/webhook` | Provider webhook | Provider event JSON | 200 received | Signature/token |
 | GET | `/api/reports/summary` | Summary report | None | 200 summary | Admin/Supplier |
 | GET | `/api/reports/orders.csv` | Download and save a role-scoped order report | None | 200 `text/csv` attachment | Admin/Supplier |

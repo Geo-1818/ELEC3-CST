@@ -17,6 +17,25 @@ test("geocode rejects when external API fails", async (t) => {
   await assert.rejects(() => geocodeAddress("Unavailable address"), /503|unavailable/i);
 });
 
+test("concurrent Nominatim requests are spaced at least one second apart", async (t) => {
+  const requestStartedAt = [];
+  t.mock.method(globalThis, "fetch", async () => {
+    requestStartedAt.push(Date.now());
+    return {
+      ok: true,
+      status: 200,
+      json: async () => [{ lat: "16.0430", lon: "120.3333", display_name: "Dagupan City, Pangasinan" }]
+    };
+  });
+
+  await Promise.all([
+    geocodeAddress("Rate limit test address one, Dagupan"),
+    geocodeAddress("Rate limit test address two, Dagupan")
+  ]);
+  assert.equal(requestStartedAt.length, 2);
+  assert.ok(requestStartedAt[1] - requestStartedAt[0] >= 1000);
+});
+
 test("route calculation maps distance and duration from a resolved response", async (t) => {
   t.mock.method(globalThis, "fetch", async () => ({
     ok: true,

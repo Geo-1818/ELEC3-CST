@@ -8,7 +8,7 @@ export function createOrdersRouter(db) {
   router.post("/", authenticate, authorize("customer"), controller.create);
   router.get("/", authenticate, controller.list);
   router.get("/:id", authenticate, controller.get);
-  router.patch("/:id/status", authenticate, authorize("admin", "supplier", "delivery", "customer"), controller.updateStatus);
-  router.delete("/:id", authenticate, authorize("customer", "admin"), controller.remove);
+  router.patch("/:id/status", authenticate, authorize("admin", "supplier"), controller.updateStatus);
+  router.delete("/:id", authenticate, authorize("admin"), controller.remove);
   return router;
 }

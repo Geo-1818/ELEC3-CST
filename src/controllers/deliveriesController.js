@@ -37,12 +37,15 @@ export function createDeliveriesController(db) {
       let orderStatus;
       try {
         runTransaction(db, () => {
-          const delivery = db.prepare("SELECT id FROM deliveries WHERE order_id=?").get(orderId);
+          const delivery = db.prepare("SELECT status,personnel_id FROM deliveries WHERE order_id=?").get(orderId);
           if (!delivery) throw notFound("Delivery");
           const order = db.prepare("SELECT customer_id,supplier_id,status FROM orders WHERE id=?").get(orderId);
-          if (req.user.role === "supplier") {
-            const supplier = db.prepare("SELECT id FROM suppliers WHERE user_id=?").get(req.user.id);
-            if (!supplier || order.supplier_id !== supplier.id) throw forbidden();
+          if (!order) throw notFound("Order");
+          if (order.status !== "ready") {
+            throw badRequest("The order must be ready for dispatch before assigning a rider");
+          }
+          if (delivery.status !== "pending" || delivery.personnel_id !== null) {
+            throw badRequest("This delivery is already assigned or in progress");
           }
           const personnel = db.prepare(`
             SELECT u.id FROM users u
@@ -55,7 +58,7 @@ export function createDeliveriesController(db) {
           `).get(personnelId, orderId);
           if (!personnel) throw badRequest("Delivery personnel is unavailable or inactive");
           db.prepare("UPDATE deliveries SET personnel_id=?,status='assigned',assigned_at=CURRENT_TIMESTAMP WHERE order_id=?").run(personnelId, orderId);
-          orderStatus = order.status === "pending" ? "confirmed" : order.status;
+          orderStatus = "assigned";
           db.prepare("UPDATE orders SET status=?,updated_at=CURRENT_TIMESTAMP WHERE id=?").run(orderStatus, orderId);
           customerId = order.customer_id;
         });
@@ -74,14 +77,28 @@ export function createDeliveriesController(db) {
         if (order.customer_id !== req.user.id) return next(forbidden());
         if (req.body.status !== "delivered") return next(forbidden());
         if (!["assigned", "picked_up", "in_transit"].includes(delivery.status)) {
-          return next(badRequest("Only active deliveries can be confirmed as delivered"));
+          return next(badRequest("Only active deliveries can be confirmed as received"));
         }
       }
-      if (!["picked_up", "in_transit", "delivered", "failed"].includes(req.body.status)) return next(badRequest("Invalid delivery status"));
+      if (["cancelled", "rejected", "delivered"].includes(order.status)) {
+        return next(badRequest("This order is no longer active"));
+      }
+      if (!["in_transit", "delivered", "failed"].includes(req.body.status)) return next(badRequest("Invalid delivery status"));
+      const allowedNextStatuses = {
+        assigned: ["in_transit"],
+        picked_up: ["in_transit"],
+        in_transit: ["delivered", "failed"]
+      };
+      if (req.user.role !== "customer" && !allowedNextStatuses[delivery.status]?.includes(req.body.status)) {
+        return next(badRequest(`Cannot change delivery status from ${delivery.status} to ${req.body.status}`));
+      }
       runTransaction(db, () => {
         db.prepare("UPDATE deliveries SET status=?,delivered_at=? WHERE order_id=?")
           .run(req.body.status, req.body.status === "delivered" ? new Date().toISOString() : null, orderId);
-        if (req.body.status === "delivered") db.prepare("UPDATE orders SET status='delivered',updated_at=CURRENT_TIMESTAMP WHERE id=?").run(orderId);
+        if (req.body.status === "in_transit" || req.body.status === "delivered") {
+          db.prepare("UPDATE orders SET status=?,updated_at=CURRENT_TIMESTAMP WHERE id=?")
+            .run(req.body.status, orderId);
+        }
       });
       if (req.body.status === "delivered" && order.status !== "delivered") {
         orderEvents.emit("order:statusChanged", { db, orderId, customerId: order.customer_id, status: "delivered" });

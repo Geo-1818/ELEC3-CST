@@ -63,10 +63,10 @@ export function createOrdersController(db) {
     },
     list(req, res) {
       let rows;
-      if (req.user.role === "customer") rows = db.prepare("SELECT * FROM orders WHERE customer_id=? ORDER BY id DESC").all(req.user.id);
-      else if (req.user.role === "supplier") rows = db.prepare("SELECT o.* FROM orders o JOIN suppliers s ON s.id=o.supplier_id WHERE s.user_id=? ORDER BY o.id DESC").all(req.user.id);
-      else if (req.user.role === "delivery") rows = db.prepare("SELECT o.* FROM orders o JOIN deliveries d ON d.order_id=o.id WHERE d.personnel_id=? ORDER BY o.id DESC").all(req.user.id);
-      else rows = db.prepare("SELECT * FROM orders ORDER BY id DESC").all();
+      if (req.user.role === "customer") rows = db.prepare("SELECT o.*,d.status AS delivery_status FROM orders o LEFT JOIN deliveries d ON d.order_id=o.id WHERE o.customer_id=? ORDER BY o.id DESC").all(req.user.id);
+      else if (req.user.role === "supplier") rows = db.prepare("SELECT o.*,d.status AS delivery_status FROM orders o JOIN suppliers s ON s.id=o.supplier_id LEFT JOIN deliveries d ON d.order_id=o.id WHERE s.user_id=? ORDER BY o.id DESC").all(req.user.id);
+      else if (req.user.role === "delivery") rows = db.prepare("SELECT o.*,d.status AS delivery_status FROM orders o JOIN deliveries d ON d.order_id=o.id WHERE d.personnel_id=? ORDER BY o.id DESC").all(req.user.id);
+      else rows = db.prepare("SELECT o.*,d.status AS delivery_status FROM orders o LEFT JOIN deliveries d ON d.order_id=o.id ORDER BY o.id DESC").all();
       res.json(rows);
     },
     get(req, res, next) {
@@ -94,12 +94,17 @@ export function createOrdersController(db) {
       const order = db.prepare("SELECT * FROM orders WHERE id=?").get(id);
       if (!order) return next(notFound("Order"));
       if (!req.body.status) return next(badRequest("Status is required"));
-      if (req.user.role === "customer" && (req.body.status !== "cancelled" || order.customer_id !== req.user.id)) return next(forbidden());
       if (req.user.role === "supplier") {
         const supplier = db.prepare("SELECT id FROM suppliers WHERE user_id=?").get(req.user.id);
         if (!supplier || order.supplier_id !== supplier.id) return next(forbidden());
       }
       const nextStatus = transitionOrder(order.status, req.body.status);
+      if (["assigned", "in_transit", "delivered"].includes(nextStatus)) {
+        return next(badRequest("Update delivery progress through the deliveries endpoint"));
+      }
+      if (req.user.role === "supplier" && !["preparing", "ready"].includes(nextStatus)) {
+        return next(forbidden());
+      }
       try {
         runTransaction(db, () => {
           let inventoryDeducted = Number(order.inventory_deducted) === 1;
@@ -114,7 +119,13 @@ export function createOrdersController(db) {
           }
           db.prepare("UPDATE orders SET status=?,rejection_reason=?,inventory_deducted=?,updated_at=CURRENT_TIMESTAMP WHERE id=?")
             .run(nextStatus, req.body.rejectionReason || null, inventoryDeducted ? 1 : 0, id);
-          db.prepare("UPDATE deliveries SET status=? WHERE order_id=?").run(nextStatus === "delivered" ? "delivered" : nextStatus === "in_transit" ? "in_transit" : "pending", id);
+          if (["rejected", "cancelled"].includes(nextStatus)) {
+            db.prepare("UPDATE deliveries SET status='pending',personnel_id=NULL,assigned_at=NULL WHERE order_id=?").run(id);
+            db.prepare("UPDATE payments SET status='cancelled',updated_at=CURRENT_TIMESTAMP WHERE order_id=? AND status='pending'").run(id);
+          } else if (nextStatus === "in_transit" || nextStatus === "delivered") {
+            db.prepare("UPDATE deliveries SET status=?,delivered_at=? WHERE order_id=?")
+              .run(nextStatus, nextStatus === "delivered" ? new Date().toISOString() : null, id);
+          }
         });
       } catch (error) { return next(error); }
       orderEvents.emit("order:statusChanged", { db, orderId: id, customerId: order.customer_id, status: nextStatus });
@@ -124,7 +135,6 @@ export function createOrdersController(db) {
       const id = Number(req.params.id);
       const order = db.prepare("SELECT * FROM orders WHERE id=?").get(id);
       if (!order) return next(notFound("Order"));
-      if (req.user.role === "customer" && order.customer_id !== req.user.id) return next(forbidden());
       if (!["pending", "rejected", "cancelled"].includes(order.status)) return next(badRequest("Only pending or rejected orders can be deleted"));
       runTransaction(db, () => {
         if (Number(order.inventory_deducted) === 1) {

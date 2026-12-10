@@ -2,7 +2,7 @@
 
 FishTrack (ELEC3 CS-07) is an Express and SQLite application for managing fish supplier orders, inventory, delivery, and sandbox payment workflows.
 
-**Live URL:** `TODO(team): live URL`
+**Live URL:** Not deployed (live deployment is outside the scope of this work).
 
 ## 2. Problem statement, objectives, and intended users
 
@@ -24,9 +24,10 @@ Fish orders coordinated through scattered calls and messages are difficult to tr
 - Fish products are grouped into freshwater, brackishwater, and saltwater categories.
 - Validated customer orders, role-scoped order lists, idempotency keys, and order status transitions.
 - Stock is deducted when an order is placed and returned if it is cancelled or rejected; supplier stock screens auto-refresh every three seconds.
-- Delivery assignment and delivery status tracking.
+- Admin order confirmation and rider assignment, supplier preparation/readiness updates, and rider delivery tracking.
 - Admins can create supplier and delivery rider accounts from the Create Accounts page.
 - Customer checkout with cash on delivery or online payment through a Xendit-hosted checkout (for example, GCash, Maya, or card when enabled).
+- Catalog Buy Now lets customers set fish quantity and shipping fee and place a cash-on-delivery order to their saved address.
 - Xendit invoice requests and verified payment webhooks, configured for sandbox use.
 - Nominatim geocoding, OSRM route distance estimates, and Leaflet map display.
 - Database notifications for order status changes and summary/CSV reports.
@@ -38,7 +39,7 @@ Existing engineered-interface captures:
 
 ![FishTrack phone layout](docs/screenshots/ai-comparison/engineered-mobile.png)
 
-The before/after comparison images are listed in [the comparison page](public/compare.html); the current before images are disclosed placeholders, not authentic unreviewed AI output.
+The before/after comparison images are listed in [the comparison page](public/compare.html); the current before images are disclosed placeholders, not authentic unreviewed AI output. Genuine AI baseline screenshots, prompt/tool disclosure, and baseline test results remain to be supplied by the team.
 
 ## 4. Tech stack
 
@@ -85,9 +86,9 @@ flowchart LR
 | Synchronous vs. asynchronous I/O | `src/db/database.js`, `src/services/externalService.js`, `src/controllers/reportsController.js` | `openDatabase`, `fetchJson`, `ordersCsv` |
 | Promises: `then`, `catch`, and `finally` | `src/services/externalService.js` | `fetchJson` |
 | `async`/`await` | `src/services/externalService.js` | `geocodeAddress`, `calculateRoute` |
-| `throw` and `try`/`catch`/`finally` | `src/services/orderService.js`, `src/services/externalService.js` | `validateOrderItems`, `fetchJson` |
+| `throw` and `try`/`catch`/`finally` | `src/services/orderService.js`, `public/app.js` | `validateOrderItems`, `submitOrder` |
 | Error middleware | `src/middleware/error.js` | `errorHandler` |
-| ES Modules | `src/app.js` and modules under `src/` | `import` / `export` |
+| ES Modules and CommonJS awareness | `package.json`, `src/app.js`, and modules under `src/` | `"type": "module"` selects `import` / `export`; this app intentionally does not use CommonJS `require` |
 | npm and `package.json` | `package.json` | `start`, `dev`, `seed`, `test`, `test:slop` scripts |
 | Filesystem APIs | `src/middleware/logger.js`, `src/controllers/reportsController.js` | `requestLogger`, `ordersCsv` |
 | `path` module | `src/db/database.js`, `src/middleware/logger.js` | `openDatabase`, `requestLogger` |
@@ -126,18 +127,18 @@ Base URL: `/api`. Unless noted as public, API requests require `Authorization: B
 | POST | `/api/inventory/:productId/adjust` | Adjust stock | `{"quantity":5,"type":"IN","note":"Restock"}` | `{"id":1,"product_id":1,"quantity":38,"updated_at":"2026-01-01 00:00:00"}` | Admin/Supplier |
 | GET | `/api/inventory/:productId/transactions` | Stock transaction history | — | `[{"id":1,"product_id":1,"user_id":1,"type":"IN","quantity":5,"previous_quantity":33,"resulting_quantity":38,"note":"Restock","created_at":"2026-01-01 00:00:00"}]` | Admin/Supplier |
 | POST | `/api/orders` | Create an order | `{"items":[{"productId":1,"quantity":1}],"deliveryAddress":"Dagupan City","deliveryFee":60,"paymentMethod":"cash_on_delivery"}` (`paymentMethod` may be `cash_on_delivery` or `online`; defaults to `online`) | `{"id":25,"customer_id":41,"supplier_id":1,"status":"pending","delivery_address":"Dagupan City","latitude":null,"longitude":null,"subtotal":127,"delivery_fee":60,"total":187,"rejection_reason":null,"created_at":"<timestamp>","updated_at":"<timestamp>"}` | Customer |
-| GET | `/api/orders` | Role-filtered orders | — | `[{"id":1,"customer_id":41,"supplier_id":1,"status":"pending","delivery_address":"Fictional Delivery Address 1, Dagupan City","latitude":null,"longitude":null,"subtotal":254,"delivery_fee":60,"total":314,"rejection_reason":null,"created_at":"<timestamp>","updated_at":"<timestamp>"}]` | Authenticated |
+| GET | `/api/orders` | Role-filtered orders with delivery status | — | `[{"id":1,"customer_id":41,"supplier_id":1,"status":"pending","delivery_status":"pending","delivery_address":"Fictional Delivery Address 1, Dagupan City","latitude":null,"longitude":null,"subtotal":254,"delivery_fee":60,"total":314,"rejection_reason":null,"created_at":"<timestamp>","updated_at":"<timestamp>"}]` | Authenticated |
 | GET | `/api/orders/:id` | Order details and items | — | `{"id":1,"customer_id":41,"supplier_id":1,"status":"pending","delivery_address":"Fictional Delivery Address 1, Dagupan City","latitude":null,"longitude":null,"subtotal":254,"delivery_fee":60,"total":314,"rejection_reason":null,"created_at":"<timestamp>","updated_at":"<timestamp>","items":[{"id":1,"order_id":1,"product_id":1,"quantity":2,"unit_price":127,"subtotal":254,"name":"Bangus 1"}]}` | Authenticated; customer/supplier scoped |
-| PATCH | `/api/orders/:id/status` | Transition an order status | `{"status":"confirmed"}` | `{"id":1,"customer_id":41,"supplier_id":1,"status":"confirmed","delivery_address":"Fictional Delivery Address 1, Dagupan City","latitude":null,"longitude":null,"subtotal":254,"delivery_fee":60,"total":314,"rejection_reason":null,"created_at":"<timestamp>","updated_at":"<timestamp>"}` | Admin/Supplier/Delivery/owning Customer |
-| DELETE | `/api/orders/:id` | Delete eligible pending, rejected, or cancelled order | — | Empty body, `204` | Admin/owning Customer |
+| PATCH | `/api/orders/:id/status` | Admin confirms pending orders; suppliers advance confirmed orders through preparing to ready | `{"status":"confirmed"}`, `{"status":"preparing"}`, or `{"status":"ready"}` | Updated order | Admin/Supplier |
+| DELETE | `/api/orders/:id` | Delete eligible pending, rejected, or cancelled order | — | Empty body, `204` | Admin |
 | GET | `/api/deliveries` | List role-scoped deliveries | — | `[{"id":1,"order_id":1,"personnel_id":null,"status":"pending","distance_km":3,"estimated_minutes":16,"assigned_at":null,"delivered_at":null,"delivery_address":"Fictional Delivery Address 1, Dagupan City","order_status":"pending"}]` | Authenticated |
-| GET | `/api/deliveries/available-personnel` | List active riders without an active assignment | — | `[{"id":61,"name":"Delivery Personnel 1","phone":"0920..."}]` | Admin/Supplier |
-| PATCH | `/api/deliveries/:orderId/assign` | Assign delivery personnel and confirm the order | `{"personnelId":61}` | `{"id":1,"order_id":1,"personnel_id":61,"status":"assigned","distance_km":3,"estimated_minutes":16,"assigned_at":"<timestamp>","delivered_at":null}` | Admin/Supplier |
-| PATCH | `/api/deliveries/:orderId/status` | Update delivery progress; customers may confirm their own active delivery as delivered | `{"status":"in_transit"}` | `{"id":1,"order_id":1,"personnel_id":61,"status":"in_transit","distance_km":3,"estimated_minutes":16,"assigned_at":"<timestamp>","delivered_at":null,"order_status":"assigned"}` | Admin/assigned Delivery/owning Customer |
+| GET | `/api/deliveries/available-personnel` | List active riders without an active assignment | — | `[{"id":61,"name":"Delivery Personnel 1","phone":"0920..."}]` | Admin |
+| PATCH | `/api/deliveries/:orderId/assign` | Assign delivery personnel to an order ready for dispatch | `{"personnelId":61}` | Assigned delivery; order status becomes `assigned` | Admin |
+| PATCH | `/api/deliveries/:orderId/status` | Assigned riders advance delivery; the owning customer may confirm receipt as delivered | `{"status":"in_transit"}` or `{"status":"delivered"}` | Updated delivery and order status | Assigned Delivery/owning Customer (delivered confirmation only) |
 | GET | `/api/payments/online/status` | Xendit configuration status | — | `{"provider":"Xendit","integrationStatus":"not_configured","mode":"sandbox","configured":false,"webhookConfigured":false}` | Admin |
 | GET | `/api/payments/online` | Paginate payment records | Query: `?page=1&limit=10` | `{"records":[{"id":1,"order_id":1,"provider":"xendit","provider_reference":"SIM-TEST-000001","amount":568,"currency":"PHP","status":"pending","checkout_url":null,"created_at":"2026-01-01 00:00:00","updated_at":"2026-01-01 00:00:00"}],"pagination":{"page":1,"limit":10,"total":24,"totalPages":3}}` | Admin |
 | GET | `/api/payments` | List payment records | — | `[{"id":1,"order_id":1,"provider":"xendit","provider_reference":"SIM-TEST-000001","amount":568,"currency":"PHP","status":"pending","checkout_url":null,"created_at":"2026-01-01 00:00:00","updated_at":"2026-01-01 00:00:00"}]` | Admin |
-| POST | `/api/payments/:orderId/request` | Create or return the order's Xendit invoice | — | `{"reference":"FISH-1-abc123","providerReference":"FISH-1-abc123","amount":568,"currency":"PHP","status":"pending","checkoutUrl":"https://checkout.example.test/invoice","testMode":false}` | Admin/owning Customer |
+| POST | `/api/payments/:orderId/request` | Create or return the order's Xendit sandbox invoice | — | `{"reference":"FISH-1-abc123","providerReference":"FISH-1-abc123","amount":568,"currency":"PHP","status":"pending","checkoutUrl":"https://checkout.example.test/invoice","testMode":true}` | Admin/owning Customer |
 | POST | `/api/payments/webhook` | Verify and process provider payment status | `{"reference":"SIM-TEST-000001","status":"paid","amount":568}`; header `x-callback-token` | `{"received":true,"reference":"SIM-TEST-000001","status":"paid"}` | Provider token |
 | GET | `/api/reports/summary` | Summary counts and delivered revenue | — | `{"productCount":24,"orderCount":24,"deliveredRevenue":5000,"lowStockCount":0}` | Admin/Supplier |
 | GET | `/api/reports/orders.csv` | Download and save a role-scoped order CSV | — | `id,customer_id,supplier_id,status,delivery_address,subtotal,delivery_fee,total,created_at` | Admin/Supplier |
@@ -148,12 +149,12 @@ Base URL: `/api`. Unless noted as public, API requests require `Authorization: B
 
 | Service | Link | Purpose | API key needed |
 |---|---|---|---|
-| Nominatim | [nominatim.org](https://nominatim.org/) | Address lookup to coordinates | No key configured |
+| Nominatim | [nominatim.org](https://nominatim.org/) | Address lookup to coordinates, with cached results and requests paced at no more than one per second | No key configured |
 | OSRM | [project-osrm.org](https://project-osrm.org/) | Route distance and estimated duration | No key configured |
 | Leaflet | [leafletjs.com](https://leafletjs.com/) | Display delivery location and map tiles in the browser | No key for the Leaflet library; tile service terms apply |
 | Xendit | [xendit.co](https://www.xendit.co/) | Create invoices and process test-mode payment callbacks | Xendit secret key and webhook token required |
 
-Set `XENDIT_MODE=sandbox` and use test credentials only. An invoice request calls Xendit's invoice API; payment status is updated by the webhook after its callback token is checked. Do not use real card or secret values in screenshots. The app does not claim that a real checkout was completed until the team supplies evidence.
+Set `XENDIT_MODE=sandbox` and use a Xendit development-mode secret key only. FishTrack refuses invoice creation unless the mode is `sandbox` and the key has Xendit's `xnd_development_` prefix. Checkout UI and API responses label payments as test mode; no real money should be processed. An invoice request calls Xendit's invoice API; payment status is updated by the webhook after its callback token is checked. Do not use real card or secret values in screenshots. The app does not claim that a real checkout was completed until the team supplies evidence.
 
 ### Payment proof
 
@@ -186,7 +187,7 @@ This table matches [.env.example](.env.example). Keep `.env` local; never commit
 | `JWT_SECRET` | *(blank)* | Secret used to sign and verify JWTs; required in production. |
 | `JWT_EXPIRES_IN` | `8h` | JWT lifetime. |
 | `DATABASE_PATH` | `./data/fish-tracker.db` | SQLite database file path. |
-| `XENDIT_SECRET_KEY` | *(blank)* | Xendit API secret; keep private. |
+| `XENDIT_SECRET_KEY` | *(blank)* | Xendit development-mode API secret only; production keys are rejected. Keep private. |
 | `XENDIT_WEBHOOK_TOKEN` | *(blank)* | Token used to verify payment callbacks; keep private. |
 | `XENDIT_MODE` | `sandbox` | Payment provider mode. |
 | `APP_BASE_URL` | `http://localhost:3000` | Base URL used for invoice redirects. |
@@ -340,9 +341,9 @@ All four seeded accounts use `TestPass123!`.
 
 ## 12. Testing
 
-Run `npm test` (Node's built-in test runner). The latest verified run has **47 passed, 0 failed**; the captured console output is in [docs/test-results.txt](docs/test-results.txt).
+Run `npm test` (Node's built-in test runner). The latest verified run has **58 passed, 0 failed**; the captured console output is in [docs/test-results.txt](docs/test-results.txt).
 
-Coverage includes order validation and totals, allowed/invalid transitions, resolved and rejected external-service Promises, route caching and invalid coordinates, API success/400/404 paths, CSV response and persisted file, order event notifications, payment webhook verification, and a mocked Xendit invoice call. Tests use Node's `node:test` and `node:assert/strict`; external calls are mocked.
+Coverage includes order validation and totals, allowed/invalid transitions, resolved and rejected external-service Promises, Nominatim request pacing, route caching and invalid coordinates, API success/400/404 paths, CSV response and persisted file, order event notifications, payment webhook verification, sandbox-only credential checks, and a mocked Xendit invoice call. Tests use Node's `node:test` and `node:assert/strict`; external calls are mocked.
 
 Test result capture: `TODO(team): add screenshot of the final npm test output`
 

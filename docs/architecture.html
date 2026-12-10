@@ -1,12 +1,133 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>System Architecture - FishTrack</title>
-<style>:root{color-scheme:light dark;--live:#16866f;--inactive:#8a9198;--sim:#b87513;--planned:#7559a7;--line:#bac7c2}*{box-sizing:border-box}body{margin:0;font-family:Segoe UI,Arial,sans-serif;background:#eef3f1;color:#17221f}.wrap{max-width:1100px;margin:auto;padding:24px}.top{padding:28px;border-radius:18px;background:#0d4e53;color:white}.legend{display:flex;flex-wrap:wrap;gap:10px;margin-top:16px}.legend span{padding:6px 10px;border-radius:999px;font-size:13px}.live{background:var(--live)}.inactive{background:var(--inactive)}.sim{background:var(--sim)}.planned{background:var(--planned)}.layer{position:relative;margin:18px auto;padding:18px;border:2px solid var(--line);border-radius:14px;background:white}.layer h2{margin:0 0 10px}.connector{text-align:center;font-weight:bold;color:#087f8c}.pipeline{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}.step{padding:12px;border:1px solid var(--line);border-radius:10px;text-align:center}.flows{display:grid;grid-template-columns:1fr 1fr;gap:16px}ol{padding-left:22px}@media(max-width:700px){.flows,.pipeline{grid-template-columns:1fr}.wrap{padding:12px}}@media(prefers-color-scheme:dark){body{background:#101816;color:#edf4f1}.layer{background:#17231f}.top{background:#0b3e42}}</style></head>
-<body><main class="wrap"><header class="top"><h1>Fish Supplier Order &amp; Delivery Tracker</h1><p>A role-based Express and SQLite system for seafood ordering, stock control, delivery assignment and test-mode payment confirmation.</p><div class="legend"><span class="live">Live</span><span class="inactive">Inactive</span><span class="sim">Simulated</span><span class="planned">Planned</span></div></header>
-<div class="layer"><h2>1. Users</h2><p>Admin · Supplier · Customer · Delivery Personnel</p></div><div class="connector">HTTPS · JSON</div>
-<div class="layer"><h2>2. Hosting and delivery</h2><p>Render/Railway/Koyeb-style Node host · GitHub · Nominatim · OSRM · Xendit test-mode API</p></div><div class="connector">HTTPS · REST · Webhooks</div>
-<div class="layer"><h2>3. Frontend</h2><p>Responsive HTML/CSS/JavaScript · Leaflet-ready map integration · Loading and error states</p></div><div class="connector">Fetch API · Authorization header</div>
-<div class="layer"><h2>4. Backend</h2><p>Express app · Custom logger · JWT authentication · Role middleware · Validation · Controllers and services · Error middleware</p></div><div class="connector">Transactions · Prepared SQL</div>
-<div class="layer"><h2>5. Data</h2><p>Users · Suppliers · Categories · Products · Inventory · Transactions · Orders · Items · Deliveries · Payments · Notifications · Audit logs</p></div><div class="connector">Nominatim/OSRM requests</div>
-<div class="layer"><h2>6. External APIs and provider</h2><p>Nominatim geocoding · OSRM routes · Xendit sandbox invoice and webhook integration code (live credential verification pending)</p></div>
-<h2>Build and deployment pipeline</h2><div class="pipeline"><div class="step"><strong class="live">Live</strong><br>Local Node.js</div><div class="step"><strong class="live">Live</strong><br>GitHub</div><div class="step"><strong>Planned</strong><br>Render build</div><div class="step"><strong>Planned</strong><br>Live URL</div></div>
-<div class="flows"><section class="layer"><h2>Runtime 1: Placing an order</h2><ol><li>Customer signs in and submits items.</li><li>Backend validates quantities and stock.</li><li>Totals are calculated and supplier is verified.</li><li>Geocoding runs server-side.</li><li>Order, items, delivery and payment are committed atomically.</li></ol></section><section class="layer"><h2>Runtime 2: Payment webhook</h2><ol><li>Server creates a test payment reference and amount.</li><li>Provider sends a status event.</li><li>Backend verifies the configured signature token.</li><li>Payment status is updated only after verification.</li><li>The API returns a receipt-like status response.</li></ol></section></div><section class="layer"><h2>Legend and scope note</h2><p><span class="live">Live</span> works locally. <span class="inactive">Inactive</span> reserved for optional services. <span class="sim">Simulated</span> provider checkout. <span class="planned">Planned</span> production deployment. Real card processing is not enabled.</p></section></main></body></html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>System Architecture - FishTrack</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --live: #16866f;
+      --inactive: #68757c;
+      --simulated: #9b5b00;
+      --planned: #65489a;
+      --line: #bac7c2;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: Segoe UI, Arial, sans-serif; background: #eef3f1; color: #17221f; }
+    .wrap { max-width: 1100px; margin: auto; padding: 24px; }
+    .top { padding: 28px; border-radius: 18px; background: #0d4e53; color: white; }
+    .legend, .layer-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+    .legend { margin-top: 16px; }
+    .tag { display: inline-block; padding: 6px 10px; border-radius: 999px; color: white; font-size: 13px; font-weight: 700; }
+    .live { background: var(--live); }
+    .inactive { background: var(--inactive); }
+    .simulated { background: var(--simulated); }
+    .planned { background: var(--planned); }
+    .layer { margin: 18px auto; padding: 18px; border: 2px solid var(--line); border-radius: 14px; background: white; }
+    .layer h2 { margin: 0; }
+    .layer p { margin-bottom: 0; }
+    .connector { text-align: center; font-weight: 700; color: #087f8c; }
+    .pipeline { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+    .step { padding: 12px; border: 1px solid var(--line); border-radius: 10px; text-align: center; }
+    .flows { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+    ol { padding-left: 22px; }
+    @media (max-width: 700px) {
+      .flows, .pipeline { grid-template-columns: 1fr; }
+      .wrap { padding: 12px; }
+    }
+    @media (prefers-color-scheme: dark) {
+      body { background: #101816; color: #edf4f1; }
+      .layer { background: #17231f; }
+      .top { background: #0b3e42; }
+    }
+  </style>
+</head>
+<body>
+  <main class="wrap">
+    <header class="top">
+      <h1>Fish Supplier Order &amp; Delivery Tracker</h1>
+      <p>FishTrack is a role-based Node.js system for seafood ordering, inventory, fulfillment, delivery tracking, and sandbox-only online payments.</p>
+      <div class="legend" aria-label="Status legend">
+        <span class="tag live">Live: built and running locally</span>
+        <span class="tag inactive">Inactive: configured but not enabled</span>
+        <span class="tag simulated">Simulated: test-mode behavior</span>
+        <span class="tag planned">Planned: not deployed or verified</span>
+      </div>
+    </header>
+
+    <section class="layer">
+      <div class="layer-heading"><h2>1. Users</h2><span class="tag live">Live</span></div>
+      <p>Administrator: accounts, catalog, inventory, reports, order confirmation and rider assignment. Supplier: products, stock and order preparation. Customer: browse, order and track. Delivery rider: view assigned deliveries and confirm progress.</p>
+    </section>
+    <div class="connector">HTTPS · JSON</div>
+
+    <section class="layer">
+      <div class="layer-heading"><h2>2. Hosting and delivery</h2><span class="tag planned">Render service not deployed</span></div>
+      <p>Local Node.js server runs the app. A Render service configuration is present in the repository; no public live URL or durable hosted database is configured. GitHub stores source. External requests go to Nominatim, OSRM and OpenStreetMap tiles; Xendit is restricted to development-mode credentials.</p>
+    </section>
+    <div class="connector">HTTPS · REST · Webhook callback</div>
+
+    <section class="layer">
+      <div class="layer-heading"><h2>3. Frontend</h2><span class="tag live">Live</span></div>
+      <p>Responsive HTML, CSS and browser JavaScript in <code>public/</code>. The interface provides role-aware pages, form validation, loading/error messages, Leaflet delivery maps and a documented comparison page.</p>
+    </section>
+    <div class="connector">Fetch API · Bearer JWT · JSON</div>
+
+    <section class="layer">
+      <div class="layer-heading"><h2>4. Backend</h2><span class="tag live">Live</span></div>
+      <p>Express 5 app and resource routes; JSON parsing, Helmet, CORS, request logging, JWT authentication, role checks and JSON error handling; controllers for users, products, inventory, orders, deliveries, payments, reports and external services; order, payment and external-API service modules.</p>
+    </section>
+    <div class="connector">Prepared SQL · database transactions · asynchronous HTTPS API calls</div>
+
+    <section class="layer">
+      <div class="layer-heading"><h2>5. Data</h2><span class="tag inactive">SQLite is local-only</span></div>
+      <p>SQLite tables: users, suppliers, categories, products, inventory, inventory transactions, orders, order items, deliveries, payments, notifications, audit logs and idempotency requests. The local database is not durable on a host without persistent storage.</p>
+    </section>
+    <div class="connector">Server-side HTTPS requests · map tiles loaded in the browser</div>
+
+    <section class="layer">
+      <div class="layer-heading"><h2>6. External APIs and payment provider</h2><span class="tag simulated">Payments are sandbox-only</span></div>
+      <p>Nominatim provides address geocoding with cached results and a one-request-per-second limit. OSRM supplies route distance and duration. OpenStreetMap provides map tiles. Xendit invoice creation and callback verification are implemented, but sandbox credentials and a real sandbox transaction have not been verified by the team.</p>
+    </section>
+
+    <h2>Build and deployment pipeline</h2>
+    <div class="pipeline">
+      <div class="step"><span class="tag live">Live</span><br>Local development and tests</div>
+      <div class="step"><span class="tag live">Live</span><br>GitHub repository</div>
+      <div class="step"><span class="tag planned">Planned</span><br>Render build and service</div>
+      <div class="step"><span class="tag planned">Planned</span><br>Public live URL</div>
+    </div>
+
+    <h2>Key runtime flows</h2>
+    <div class="flows">
+      <section class="layer">
+        <h2>Runtime 1: Placing an order</h2>
+        <ol>
+          <li>Customer signs in and submits an address and product quantities.</li>
+          <li>Express authentication and role middleware identify the customer.</li>
+          <li>The order controller validates stock, supplier and quantities, then calculates totals.</li>
+          <li>The backend attempts Nominatim geocoding; if unavailable, the order is still saved without coordinates.</li>
+          <li>A SQLite transaction stores the order, items, inventory changes, delivery and payment records together.</li>
+          <li>The customer and supplier see the order state; the supplier prepares it, then an admin assigns a rider.</li>
+        </ol>
+      </section>
+      <section class="layer">
+        <h2>Runtime 2: Sandbox payment callback</h2>
+        <ol>
+          <li>Customer requests online checkout; the server verifies sandbox mode and a development-mode Xendit key.</li>
+          <li>The server creates an invoice using the amount stored on the order and returns the hosted checkout URL.</li>
+          <li>Xendit sends a callback containing the payment reference and status.</li>
+          <li>The backend checks the configured callback token, known reference and amount before updating the payment.</li>
+          <li>The payment status is available with the order; a browser redirect alone never marks the order paid.</li>
+        </ol>
+      </section>
+    </div>
+
+    <section class="layer">
+      <h2>Legend and scope note</h2>
+      <p><span class="tag live">Live</span> built and running locally. <span class="tag inactive">Inactive</span> not enabled or not durable. <span class="tag simulated">Simulated</span> test-mode provider behavior only. <span class="tag planned">Planned</span> not deployed. Remaining work includes the live deployment, a verified Xendit sandbox transaction, and authentic AI-baseline evidence; production payments are not built or allowed.</p>
+    </section>
+  </main>
+</body>
+</html>

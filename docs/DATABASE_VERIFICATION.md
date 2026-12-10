@@ -1,6 +1,6 @@
 # Database Verification
 
-Verified by querying the SQLite database after an explicit `SEED_RESET=1` seed.
+Verified by running the seed script with `SEED_RESET=1` against an isolated temporary SQLite database; the existing local database was not changed.
 
 | Role/Table | Count |
 |---|---:|
@@ -9,7 +9,7 @@ Verified by querying the SQLite database after an explicit `SEED_RESET=1` seed.
 | Customers | 20 |
 | Delivery riders | 20 |
 | Suppliers table | 20 |
-| Categories | 20 |
+| Categories | 7 |
 | Products | 24 |
 | Inventory | 24 |
 | Inventory transactions | 24 |

@@ -338,7 +338,7 @@ tbody tr:hover td { background: #fbfcfb; }
   white-space: nowrap;
 }
 .status.pending, .status.assigned { background: #fff4df; color: #96601d; }
-.status.confirmed, .status.preparing, .status.ready, .status.in_transit { background: #eaf3ef; color: #3b765d; }
+.status.confirmed, .status.preparing, .status.ready, .status.picked_up, .status.in_transit { background: #eaf3ef; color: #3b765d; }
 .status.delivered, .status.paid { background: #e5f3ec; color: #287258; }
 .status.cancelled, .status.rejected, .status.failed { background: #faecea; color: #9e4944; }
 
@@ -425,6 +425,16 @@ tbody tr:hover td { background: #fbfcfb; }
 .product-card-actions { margin-top: auto; padding-top: 13px; }
 .product-cart-count { display: block; min-height: 20px; margin-bottom: 5px; color: var(--muted); font-size: 11px; }
 .product-card-actions .btn { min-height: 40px; }
+.product-card-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.product-card-buttons .btn { min-width: 0; padding-inline: 8px; }
+.buy-now-product { display: grid; gap: 4px; margin-bottom: 16px; }
+.buy-now-product strong { font-size: 15px; }
+.buy-now-product span, .buy-now-address span, .buy-now-payment span { color: var(--muted); font-size: 11px; }
+.buy-now-address, .buy-now-payment { display: grid; gap: 5px; margin-bottom: 14px; border: 1px solid var(--line); border-radius: 9px; background: rgba(255,255,255,.42); padding: 11px 12px; }
+.buy-now-address strong, .buy-now-payment strong { font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }
+.buy-now-modal .field { margin-bottom: 12px; }
+.buy-now-modal .summary-row { margin: 9px 0; }
+.buy-now-modal #buyNowError:not(.form-alert) { display: none; }
 
 .cart-layout { display: grid; grid-template-columns: minmax(0,1fr) 340px; gap: 16px; }
 .payment-methods { border: 0; margin: 18px 0; padding: 0; }
@@ -461,6 +471,7 @@ tbody tr:hover td { background: #fbfcfb; }
 .order-progress-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .order-progress-head > strong { font-size: 13px; }
 .order-details-modal .timeline { margin: 18px 0 0; overflow-x: auto; }
+.order-progress-ended { margin-top: 14px; border-radius: 8px; background: rgba(250,236,234,.72); color: #9e4944; padding: 11px 12px; font-size: 12px; }
 .order-info-grid { display: grid; grid-template-columns: minmax(0,1.4fr) minmax(180px,1fr); gap: 10px; margin-bottom: 16px; }
 .order-info-card { display: grid; align-content: start; gap: 6px; min-height: 82px; border: 1px solid var(--line); border-radius: 10px; background: rgba(255,255,255,.42); padding: 12px; }
 .order-info-card > span { color: var(--muted); font-size: 11px; }
