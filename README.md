@@ -53,7 +53,7 @@ npm start
 npm run dev
 npm test
 ```
-`npm start` runs the prestart install and `src/server.js`. `npm run dev` uses Node watch mode and `.env`.
+Run `npm install` once after cloning the project. `npm start` runs `src/server.js` and opens `http://localhost:<PORT>` in the default browser during local interactive runs. `npm run dev` uses Node watch mode and `.env`.
 
 ## 10. Environment variables
 Copy `.env.example` to `.env` and set:
