@@ -248,6 +248,12 @@ test("comparison route and screenshot references are available", async () => {
   }
 });
 
+test("AI slop implementation files are not served by the app", async () => {
+  const response = await fetch(`${baseUrl}/ai-slop/index.html`);
+  assert.equal(response.status, 404);
+  assert.deepEqual(await response.json(), { error: "Route not found", code: "NOT_FOUND" });
+});
+
 test("customer can create an order and receives 201", async (t) => {
   const realFetch = globalThis.fetch;
   t.mock.method(globalThis, "fetch", async (input, options) => {
