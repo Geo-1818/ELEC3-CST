@@ -29,7 +29,7 @@ Screenshots: capture after local presentation setup and place in `docs/screensho
 - Nominatim, OSRM and Leaflet
 
 ## 5. System architecture and diagram
-Architecture page: [docs/architecture.html](docs/architecture.html) and deployed route `/architecture/architecture.html`.
+Architecture page: [docs/architecture.html](docs/architecture.html). Routes: `/architecture` and `/architecture/`.
 
 Users → HTTPS frontend → Express middleware/routes/services → SQLite; backend also calls Nominatim, OSRM and the payment provider.
 
@@ -63,6 +63,8 @@ Copy `.env.example` to `.env` and set:
 - `DATABASE_PATH`
 - `XENDIT_SECRET_KEY`
 - `XENDIT_WEBHOOK_TOKEN`
+- `XENDIT_MODE=sandbox`
+- `APP_BASE_URL`
 - `SEED_RESET` only when intentionally replacing demo seed data
 
 ## 11. Database setup and sample data

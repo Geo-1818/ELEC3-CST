@@ -7,7 +7,7 @@ import crypto from "node:crypto";
 import { authenticate, authorize, getJwtSecret } from "./middleware/auth.js";
 import { errorHandler } from "./middleware/error.js";
 import { requestLogger } from "./middleware/logger.js";
-import { badRequest, notFound, forbidden } from "./utils/errors.js";
+import { HttpError, badRequest, notFound, forbidden } from "./utils/errors.js";
 import { validateOrderItems, calculateOrderTotals, transitionOrder } from "./services/orderService.js";
 import { geocodeAddress, calculateRoute } from "./services/externalService.js";
 import { runTransaction } from "./db/database.js";
@@ -20,6 +20,50 @@ export function createApp(db) {
   app.use(requestLogger);
   app.use(express.json({ limit: "1mb" }));
   app.use(express.urlencoded({ extended: true }));
+
+  const xenditMode = () => (process.env.XENDIT_MODE || "sandbox").toLowerCase();
+  const xenditConfigured = () => Boolean(process.env.XENDIT_SECRET_KEY);
+  const xenditWebhookConfigured = () => Boolean(process.env.XENDIT_WEBHOOK_TOKEN);
+
+  async function createXenditInvoice(order, payment) {
+    if (!xenditConfigured()) {
+      const error = new Error("Xendit integration is not configured");
+      error.status = 503;
+      error.code = "PAYMENT_NOT_CONFIGURED";
+      throw error;
+    }
+    const baseUrl = process.env.APP_BASE_URL || "";
+    const externalId = payment.provider_reference || `FISH-${order.id}-${crypto.randomBytes(6).toString("hex")}`;
+    const response = await fetch("https://api.xendit.co/v2/invoices", {
+      method: "POST",
+      headers: {
+        Authorization: `Basic ${Buffer.from(`${process.env.XENDIT_SECRET_KEY}:`).toString("base64")}`,
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        external_id: externalId,
+        amount: Number(order.total),
+        currency: "PHP",
+        success_redirect_url: baseUrl ? `${baseUrl}/?payment=success&reference=${encodeURIComponent(externalId)}` : undefined,
+        failure_redirect_url: baseUrl ? `${baseUrl}/?payment=failed&reference=${encodeURIComponent(externalId)}` : undefined,
+        description: `FishTrack order #${order.id}`
+      })
+    });
+    const data = await response.json().catch(() => null);
+    if (!response.ok) {
+      const error = new Error(data?.message || "Xendit invoice creation failed");
+      error.status = response.status === 401 ? 502 : 502;
+      error.code = "PROVIDER_ERROR";
+      throw error;
+    }
+    if (!data?.id || !data?.invoice_url) {
+      const error = new Error("Xendit returned an incomplete invoice response");
+      error.status = 502;
+      error.code = "PROVIDER_ERROR";
+      throw error;
+    }
+    return { externalId, providerReference: externalId, checkoutUrl: data.invoice_url };
+  }
 
   app.get("/api/health", (_req, res) => res.json({ status: "ok", service: "fish-supplier-tracker" }));
 
@@ -181,10 +225,16 @@ export function createApp(db) {
     res.json(db.prepare("SELECT * FROM inventory_transactions WHERE product_id=? ORDER BY id DESC").all(Number(req.params.productId)));
   });
 
-  app.post("/api/orders", authenticate, authorize("customer"), (req, res, next) => {
+  app.post("/api/orders", authenticate, authorize("customer"), async (req, res, next) => {
     try {
       validateOrderItems(req.body.items);
       if (!req.body.deliveryAddress?.trim()) throw badRequest("Delivery address is required");
+      const idempotencyKey = String(req.headers["idempotency-key"] || req.body.idempotencyKey || "").trim();
+      const scopeKey = idempotencyKey ? `${req.user.id}:${idempotencyKey}` : null;
+      if (scopeKey) {
+        const existing = db.prepare("SELECT order_id FROM idempotency_requests WHERE scope_key=?").get(scopeKey);
+        if (existing) return res.status(200).json(db.prepare("SELECT * FROM orders WHERE id=?").get(existing.order_id));
+      }
       const prepared = req.body.items.map((item) => {
         const product = db.prepare("SELECT p.*,i.quantity FROM products p JOIN inventory i ON i.product_id=p.id WHERE p.id=? AND p.active=1").get(item.productId);
         if (!product) throw badRequest(`Product ${item.productId} not found`);
@@ -195,6 +245,11 @@ export function createApp(db) {
       if (supplierIds.length !== 1) throw badRequest("All items must come from the same supplier");
       const totals = calculateOrderTotals(prepared, req.body.deliveryFee);
       let coordinates = null;
+      try {
+        coordinates = await geocodeAddress(req.body.deliveryAddress);
+      } catch {
+        coordinates = null;
+      }
       const createOrder = () => runTransaction(db, () => {
         const result = db.prepare("INSERT INTO orders (customer_id,supplier_id,status,delivery_address,latitude,longitude,subtotal,delivery_fee,total) VALUES (?,?,?,?,?,?,?,?,?)")
           .run(req.user.id, supplierIds[0], "pending", req.body.deliveryAddress.trim(), coordinates?.latitude || null, coordinates?.longitude || null, totals.subtotal, totals.deliveryFee, totals.total);
@@ -203,16 +258,11 @@ export function createApp(db) {
         prepared.forEach((item) => insertItem.run(orderId, item.productId, item.quantity, item.unitPrice, item.quantity * item.unitPrice));
         db.prepare("INSERT INTO deliveries (order_id,status) VALUES (?, 'pending')").run(orderId);
         db.prepare("INSERT INTO payments (order_id,provider,amount,currency,status) VALUES (?, 'xendit', ?, 'PHP', 'pending')").run(orderId, totals.total);
+        if (scopeKey) db.prepare("INSERT INTO idempotency_requests (scope_key,order_id) VALUES (?,?)").run(scopeKey, orderId);
         return orderId;
       });
-      geocodeAddress(req.body.deliveryAddress).then((result) => {
-        coordinates = result;
-        const orderId = createOrder();
-        res.status(201).json(db.prepare("SELECT * FROM orders WHERE id=?").get(orderId));
-      }).catch(() => {
-        const orderId = createOrder();
-        res.status(201).json(db.prepare("SELECT * FROM orders WHERE id=?").get(orderId));
-      });
+      const orderId = createOrder();
+      res.status(201).json(db.prepare("SELECT * FROM orders WHERE id=?").get(orderId));
     } catch (error) { next(error); }
   });
 
@@ -276,7 +326,23 @@ export function createApp(db) {
     res.status(204).send();
   });
 
-  app.get("/api/deliveries", authenticate, (_req, res) => res.json(db.prepare("SELECT d.*,o.delivery_address,o.status order_status FROM deliveries d JOIN orders o ON o.id=d.order_id ORDER BY d.id").all()));
+  app.get("/api/deliveries", authenticate, (req, res, next) => {
+    let rows;
+    if (req.user.role === "admin") {
+      rows = db.prepare("SELECT d.*,o.customer_id,o.supplier_id,o.delivery_address,o.status order_status FROM deliveries d JOIN orders o ON o.id=d.order_id ORDER BY d.id").all();
+    } else if (req.user.role === "supplier") {
+      const supplier = db.prepare("SELECT id FROM suppliers WHERE user_id=?").get(req.user.id);
+      if (!supplier) return next(forbidden());
+      rows = db.prepare("SELECT d.*,o.customer_id,o.supplier_id,o.delivery_address,o.status order_status FROM deliveries d JOIN orders o ON o.id=d.order_id WHERE o.supplier_id=? ORDER BY d.id").all(supplier.id);
+    } else if (req.user.role === "customer") {
+      rows = db.prepare("SELECT d.*,o.delivery_address,o.status order_status FROM deliveries d JOIN orders o ON o.id=d.order_id WHERE o.customer_id=? ORDER BY d.id").all(req.user.id);
+    } else if (req.user.role === "delivery") {
+      rows = db.prepare("SELECT d.*,o.delivery_address,o.status order_status FROM deliveries d JOIN orders o ON o.id=d.order_id WHERE d.personnel_id=? ORDER BY d.id").all(req.user.id);
+    } else {
+      return next(forbidden());
+    }
+    res.json(rows);
+  });
   app.patch("/api/deliveries/:orderId/assign", authenticate, authorize("admin", "supplier"), (req, res, next) => {
     const orderId = Number(req.params.orderId);
     const personnelId = Number(req.body.personnelId);
@@ -287,42 +353,61 @@ export function createApp(db) {
     db.prepare("UPDATE orders SET status='assigned',updated_at=CURRENT_TIMESTAMP WHERE id=?").run(orderId);
     res.json(db.prepare("SELECT * FROM deliveries WHERE order_id=?").get(orderId));
   });
+  app.patch("/api/deliveries/:orderId/status", authenticate, authorize("admin", "delivery"), (req, res, next) => {
+    const orderId = Number(req.params.orderId);
+    const delivery = db.prepare("SELECT * FROM deliveries WHERE order_id=?").get(orderId);
+    if (!delivery) return next(notFound("Delivery"));
+    if (req.user.role === "delivery" && delivery.personnel_id !== req.user.id) return next(forbidden());
+    if (!["picked_up", "in_transit", "delivered", "failed"].includes(req.body.status)) return next(badRequest("Invalid delivery status"));
+    runTransaction(db, () => {
+      db.prepare("UPDATE deliveries SET status=?,delivered_at=? WHERE order_id=?")
+        .run(req.body.status, req.body.status === "delivered" ? new Date().toISOString() : null, orderId);
+      if (req.body.status === "delivered") db.prepare("UPDATE orders SET status='delivered',updated_at=CURRENT_TIMESTAMP WHERE id=?").run(orderId);
+    });
+    res.json(db.prepare("SELECT d.*,o.status order_status FROM deliveries d JOIN orders o ON o.id=d.order_id WHERE d.order_id=?").get(orderId));
+  });
 
-  app.get("/api/payments", authenticate, authorize("admin", "supplier"), (_req, res) => res.json(db.prepare("SELECT * FROM payments ORDER BY id").all()));
-  app.post("/api/payments/:orderId/request", authenticate, authorize("customer", "admin"), (req, res, next) => {
+  app.get("/api/payments/online/status", authenticate, authorize("admin"), (_req, res) => {
+    res.json({
+      provider: "Xendit",
+      integrationStatus: xenditConfigured() ? "configured" : "not_configured",
+      mode: xenditMode(),
+      configured: xenditConfigured(),
+      webhookConfigured: xenditWebhookConfigured()
+    });
+  });
+  app.get("/api/payments/online", authenticate, authorize("admin"), (req, res) => {
+    const limit = Math.min(Math.max(Number(req.query.limit) || 50, 1), 100);
+    const page = Math.max(Number(req.query.page) || 1, 1);
+    const offset = (page - 1) * limit;
+    const total = db.prepare("SELECT COUNT(*) count FROM payments").get().count;
+    const records = db.prepare("SELECT id,order_id,provider,provider_reference,amount,currency,status,checkout_url,created_at,updated_at FROM payments ORDER BY id DESC LIMIT ? OFFSET ?").all(limit, offset);
+    res.json({ records, pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } });
+  });
+  app.get("/api/payments", authenticate, authorize("admin"), (_req, res) => res.json(db.prepare("SELECT id,order_id,provider,provider_reference,amount,currency,status,checkout_url,created_at,updated_at FROM payments ORDER BY id").all()));
+  app.post("/api/payments/:orderId/request", authenticate, authorize("customer", "admin"), async (req, res, next) => {
     const orderId = Number(req.params.orderId);
     const order = db.prepare("SELECT * FROM orders WHERE id=?").get(orderId);
     if (!order) return next(notFound("Order"));
     if (req.user.role === "customer" && order.customer_id !== req.user.id) return next(forbidden());
-    const reference = `SIM-${crypto.randomBytes(8).toString("hex").toUpperCase()}`;
-    db.prepare("UPDATE payments SET provider_reference=?,checkout_url=?,status='pending',updated_at=CURRENT_TIMESTAMP WHERE order_id=?")
-      .run(reference, `/api/payments/test-checkout/${reference}`, orderId);
-    res.status(201).json({
-      reference,
-      amount: order.total,
-      currency: "PHP",
-      status: "pending",
-      checkoutUrl: `/api/payments/test-checkout/${reference}`,
-      testMode: true
-    });
-  });
-  app.get("/api/payments/test-checkout/:reference", (req, res) => {
-    const reference = req.params.reference;
-    const payment = db.prepare("SELECT * FROM payments WHERE provider_reference=?").get(reference);
-    if (!payment) return res.status(404).send("Payment reference not found");
-    res.type("html").send(`<!doctype html><title>Test Checkout</title><body style="font-family:sans-serif;max-width:420px;margin:40px auto"><h1>Test Xendit Checkout</h1><p><strong>DEMO ONLY - No real money</strong></p><p>Reference: ${reference}</p><p>Amount: PHP ${payment.amount.toFixed(2)}</p><form method="post" action="/api/payments/test-checkout/${reference}/complete"><button>Simulate successful payment</button></form></body>`);
-  });
-  app.post("/api/payments/test-checkout/:reference/complete", (req, res, next) => {
-    if (process.env.NODE_ENV === "production") return next(badRequest("Test checkout is unavailable in production"));
-    const reference = req.params.reference;
-    const payment = db.prepare("SELECT * FROM payments WHERE provider_reference=?").get(reference);
-    if (!payment) return next(notFound("Payment"));
-    if (payment.status !== "paid") db.prepare("UPDATE payments SET status='paid',updated_at=CURRENT_TIMESTAMP WHERE id=?").run(payment.id);
-    res.redirect("/?payment=paid");
+    const payment = db.prepare("SELECT * FROM payments WHERE order_id=?").get(orderId);
+    if (payment.status === "paid") return res.json({ reference: payment.provider_reference, amount: payment.amount, currency: payment.currency, status: "paid", checkoutUrl: null, testMode: false });
+    if (payment.provider_reference && payment.checkout_url && payment.status === "pending") {
+      return res.status(201).json({ reference: payment.provider_reference, amount: payment.amount, currency: payment.currency, status: "pending", checkoutUrl: payment.checkout_url, testMode: false });
+    }
+    try {
+      const invoice = await createXenditInvoice(order, payment);
+      db.prepare("UPDATE payments SET provider_reference=?,checkout_url=?,status='pending',updated_at=CURRENT_TIMESTAMP WHERE order_id=?")
+        .run(invoice.providerReference, invoice.checkoutUrl, orderId);
+      res.status(201).json({ reference: invoice.externalId, providerReference: invoice.providerReference, amount: order.total, currency: "PHP", status: "pending", checkoutUrl: invoice.checkoutUrl, testMode: false });
+    } catch (error) {
+      if (error.status) return next(new HttpError(error.status, error.message, error.code));
+      return next(error);
+    }
   });
   app.post("/api/payments/webhook", (req, res) => {
     const configuredToken = process.env.XENDIT_WEBHOOK_TOKEN;
-    const signature = req.headers["x-xendit-signature"] || req.headers["x-webhook-signature"];
+    const signature = req.headers["x-callback-token"] || req.headers["x-xendit-signature"] || req.headers["x-webhook-signature"];
     if (process.env.NODE_ENV === "production" && !configuredToken) {
       return res.status(503).json({ error: "Payment webhook verification is not configured", code: "WEBHOOK_NOT_CONFIGURED" });
     }
@@ -361,8 +446,10 @@ export function createApp(db) {
     } catch (error) { next(badRequest(error.message)); }
   });
 
-  app.use("/architecture", express.static("docs"));
+  app.get("/architecture", (_req, res) => res.sendFile("architecture.html", { root: "docs" }));
+  app.get("/architecture/", (_req, res) => res.sendFile("architecture.html", { root: "docs" }));
   app.get("/compare", (_req, res) => res.sendFile("compare.html", { root: "public" }));
+  app.use("/screenshots", express.static("docs/screenshots"));
   app.use(express.static("public"));
   app.get("/", (_req, res) => res.sendFile("index.html", { root: "public" }));
   app.use((_req, res) => res.status(404).json({ error: "Route not found", code: "NOT_FOUND" }));

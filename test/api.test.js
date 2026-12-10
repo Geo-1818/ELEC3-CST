@@ -142,3 +142,106 @@ test("payment webhook processes and then tolerates duplicate paid events", async
   assert.equal(second.status, 200);
   assert.equal((await second.json()).duplicate, true);
 });
+
+test("online payment status requires administrator authentication", async () => {
+  const unauthenticated = await fetch(`${baseUrl}/api/payments/online/status`);
+  assert.equal(unauthenticated.status, 401);
+  const customerToken = jwt.sign({ id: 1, role: "customer" }, process.env.JWT_SECRET);
+  const unauthorized = await fetch(`${baseUrl}/api/payments/online/status`, {
+    headers: { Authorization: `Bearer ${customerToken}` }
+  });
+  assert.equal(unauthorized.status, 403);
+});
+
+test("online payment status reports missing provider configuration", async () => {
+  const previousKey = process.env.XENDIT_SECRET_KEY;
+  const previousToken = process.env.XENDIT_WEBHOOK_TOKEN;
+  delete process.env.XENDIT_SECRET_KEY;
+  process.env.XENDIT_WEBHOOK_TOKEN = "test-webhook-token";
+  const adminToken = jwt.sign({ id: 2, role: "admin" }, process.env.JWT_SECRET);
+  const response = await fetch(`${baseUrl}/api/payments/online/status`, {
+    headers: { Authorization: `Bearer ${adminToken}` }
+  });
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.provider, "Xendit");
+  assert.equal(body.configured, false);
+  assert.equal(body.webhookConfigured, true);
+  process.env.XENDIT_SECRET_KEY = previousKey;
+  process.env.XENDIT_WEBHOOK_TOKEN = previousToken;
+});
+
+test("online payment records are paginated and administrator-only", async () => {
+  const adminToken = jwt.sign({ id: 2, role: "admin" }, process.env.JWT_SECRET);
+  const response = await fetch(`${baseUrl}/api/payments/online?page=1&limit=10`, {
+    headers: { Authorization: `Bearer ${adminToken}` }
+  });
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.ok(Array.isArray(body.records));
+  assert.equal(body.pagination.page, 1);
+  assert.equal(body.records[0].amount, 350);
+});
+
+test("payment request reports missing Xendit configuration", async () => {
+  const previousKey = process.env.XENDIT_SECRET_KEY;
+  delete process.env.XENDIT_SECRET_KEY;
+  db.prepare("UPDATE payments SET status='pending',provider_reference=NULL,checkout_url=NULL WHERE order_id=1").run();
+  const customerToken = jwt.sign({ id: 1, role: "customer" }, process.env.JWT_SECRET);
+  const response = await fetch(`${baseUrl}/api/payments/1/request`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${customerToken}`, "Content-Type": "application/json" },
+    body: "{}"
+  });
+  assert.equal(response.status, 503);
+  assert.equal((await response.json()).code, "PAYMENT_NOT_CONFIGURED");
+  process.env.XENDIT_SECRET_KEY = previousKey;
+});
+
+test("customer can only see own deliveries", async () => {
+  db.prepare("INSERT INTO deliveries (order_id,status) VALUES (?, 'pending')").run(1);
+  const customerToken = jwt.sign({ id: 1, role: "customer" }, process.env.JWT_SECRET);
+  const response = await fetch(`${baseUrl}/api/deliveries`, {
+    headers: { Authorization: `Bearer ${customerToken}` }
+  });
+  assert.equal(response.status, 200);
+  const deliveries = await response.json();
+  assert.equal(deliveries.length, 1);
+  assert.equal(deliveries[0].delivery_address, "Test Address");
+});
+
+test("rider cannot view deliveries assigned to another rider", async () => {
+  const riderId = Number(db.prepare("INSERT INTO users (name,email,password_hash,role) VALUES (?,?,?,?)")
+    .run("Other Rider", "other-rider@test.local", bcrypt.hashSync("TestPass123!", 10), "delivery").lastInsertRowid);
+  db.prepare("UPDATE deliveries SET personnel_id=? WHERE order_id=1").run(riderId);
+  const riderToken = jwt.sign({ id: 3, role: "delivery" }, process.env.JWT_SECRET);
+  const response = await fetch(`${baseUrl}/api/deliveries`, {
+    headers: { Authorization: `Bearer ${riderToken}` }
+  });
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).length, 0);
+});
+
+test("architecture routes return 200", async () => {
+  const regular = await fetch(`${baseUrl}/architecture`);
+  const trailing = await fetch(`${baseUrl}/architecture/`);
+  assert.equal(regular.status, 200);
+  assert.equal(trailing.status, 200);
+});
+
+test("comparison route and screenshot references are available", async () => {
+  const response = await fetch(`${baseUrl}/compare`);
+  assert.equal(response.status, 200);
+  const names = [
+    "ai-slop-desktop.png",
+    "engineered-desktop.png",
+    "ai-slop-mobile.png",
+    "engineered-mobile.png",
+    "ai-slop-order-workflow.png",
+    "engineered-order-workflow.png"
+  ];
+  for (const name of names) {
+    const image = await fetch(`${baseUrl}/screenshots/ai-comparison/${name}`);
+    assert.equal(image.status, 200, name);
+  }
+});

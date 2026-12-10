@@ -31,10 +31,10 @@ Base URL: `/api`. Errors use `{ "error": "...", "code": "..." }`.
 | DELETE | `/api/orders/:id` | Delete eligible order | None | 204 | Customer/Admin |
 | GET | `/api/deliveries` | List deliveries | None | 200 array | Authenticated |
 | PATCH | `/api/deliveries/:orderId/assign` | Assign rider | `{personnelId}` | 200 delivery | Admin/Supplier |
-| GET | `/api/payments` | List payments | None | 200 array | Admin/Supplier |
-| POST | `/api/payments/:orderId/request` | Create test payment request | None | 201 test checkout | Customer/Admin |
-| GET | `/api/payments/test-checkout/:reference` | Local test checkout | None | 200 HTML | Public |
-| POST | `/api/payments/test-checkout/:reference/complete` | Complete local test payment | None | 302 redirect | Public, local only |
+| GET | `/api/payments` | List payments | None | 200 array | Admin |
+| GET | `/api/payments/online/status` | Read provider integration status | None | 200 status | Admin |
+| GET | `/api/payments/online` | Paginate online payment records | `page`, `limit` | 200 `{records,pagination}` | Admin |
+| POST | `/api/payments/:orderId/request` | Create a Xendit sandbox invoice | None | 201 checkout | Customer/Admin |
 | POST | `/api/payments/webhook` | Provider webhook | Provider event JSON | 200 received | Signature/token |
 | GET | `/api/reports/summary` | Summary report | None | 200 summary | Admin/Supplier |
 | GET | `/api/external/geocode` | Geocode address | `address` query | 200 coordinates | Authenticated |
