@@ -7,10 +7,12 @@
     "node": ">=22.5.0"
   },
   "scripts": {
+    "prestart": "npm install",
     "start": "node src/server.js",
     "dev": "node --watch --env-file=.env src/server.js",
     "seed": "node src/db/seed.js",
-    "test": "node --test"
+    "test": "node --test",
+    "test:slop": "node ai-slop/check-slop.mjs"
   },
   "dependencies": {
     "bcryptjs": "^3.0.2",
