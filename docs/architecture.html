@@ -9,7 +9,7 @@
       color-scheme: light dark;
       --live: #16866f;
       --built: #3d6470;
-      --inactive: #68757c;
+      --not-persistent: #68757c;
       --simulated: #9b5b00;
       --planned: #65489a;
       --line: #bac7c2;
@@ -23,7 +23,7 @@
     .tag { display: inline-block; padding: 6px 10px; border-radius: 999px; color: white; font-size: 13px; font-weight: 700; }
     .live { background: var(--live); }
     .built { background: var(--built); }
-    .inactive { background: var(--inactive); }
+    .not-persistent { background: var(--not-persistent); }
     .simulated { background: var(--simulated); }
     .planned { background: var(--planned); }
     .layer { margin: 18px auto; padding: 18px; border: 2px solid var(--line); border-radius: 14px; background: white; }
@@ -53,7 +53,7 @@
       <div class="legend" aria-label="Status legend">
         <span class="tag live">Deployed: responding on Render</span>
         <span class="tag built">Built: implemented in the app</span>
-        <span class="tag inactive">Inactive: configured but not enabled</span>
+        <span class="tag not-persistent">Not persistent: hosted data may be lost</span>
         <span class="tag simulated">Simulated: test-mode behavior</span>
         <span class="tag planned">Remaining: evidence or setup outstanding</span>
       </div>
@@ -84,7 +84,7 @@
     <div class="connector">Prepared SQL · database transactions · asynchronous HTTPS API calls</div>
 
     <section class="layer">
-      <div class="layer-heading"><h2>5. Data</h2><span class="tag inactive">SQLite has no persistent disk</span></div>
+      <div class="layer-heading"><h2>5. Data</h2><span class="tag not-persistent">SQLite active · Render disk not configured</span></div>
       <p>The app stores users, suppliers, categories, products, inventory, inventory transactions, orders, order items, deliveries, payments, notifications, audit logs and idempotency requests in SQLite. The Render configuration does not attach persistent storage; hosted data is therefore not guaranteed to survive a restart or redeploy. Configure a persistent database before relying on hosted records.</p>
     </section>
     <div class="connector">Server-side HTTPS requests · map tiles loaded in the browser</div>
@@ -129,7 +129,7 @@
 
     <section class="layer">
       <h2>Legend and scope note</h2>
-      <p><span class="tag live">Deployed</span> public Render service was reachable when checked; availability can change. <span class="tag built">Built</span> implemented in the application. <span class="tag inactive">Inactive</span> not enabled or not durable. <span class="tag simulated">Simulated</span> test-mode provider behavior only. <span class="tag planned">Remaining</span> a verified Xendit sandbox transaction and authentic AI-baseline evidence are still outstanding; hosted SQLite has no configured persistent disk, and production payments are not built or allowed.</p>
+      <p><span class="tag live">Deployed</span> public Render service was reachable when checked; availability can change. <span class="tag built">Built</span> implemented in the application. <span class="tag not-persistent">Not persistent</span> SQLite is active, but no Render disk is configured to preserve its data. <span class="tag simulated">Simulated</span> test-mode provider behavior only. <span class="tag planned">Remaining</span> a verified Xendit sandbox transaction and authentic AI-baseline evidence are still outstanding; production payments are not built or allowed.</p>
     </section>
   </main>
 </body>
