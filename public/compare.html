@@ -5,42 +5,86 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>AI Slop vs Engineered Comparison</title>
   <link rel="stylesheet" href="/styles.css">
+  <style>
+    .compare-page { max-width: 1100px; margin: auto; padding: 32px; }
+    .compare-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+    .compare-pair figure { min-width: 0; margin: 0; }
+    .compare-pair img { display: block; width: 100%; height: auto; border: 1px solid var(--line-strong); border-radius: 10px; }
+    .compare-pair figcaption { margin-top: 8px; color: var(--muted); font-size: 13px; }
+    .compare-table-wrap { overflow-x: auto; }
+    .compare-table { min-width: 620px; }
+    @media (max-width: 600px) {
+      .compare-page { padding: 20px 14px; }
+      .compare-pair { grid-template-columns: minmax(0, 1fr); }
+    }
+  </style>
 </head>
 <body>
-  <main class="content" style="max-width:1100px;margin:auto;padding:32px">
+  <main class="content compare-page">
     <p class="eyebrow">Case Study Evidence</p>
     <h1>AI Slop vs. Engineered FishTrack</h1>
-    <p>The before version is a reconstructed baseline for comparison because the historical unreviewed AI output was not retained. It is intentionally not deployed.</p>
+    <p>The historical unreviewed AI output is not available yet. The current before images show a reconstructed mock and are placeholders, not authentic AI-generated evidence. Replace them only after the team generates and records the untouched output in <code>ai-slop/</code>.</p>
+
     <section class="card">
-      <h2>Before and after evidence</h2>
-      <p>The historical AI-generated baseline was not retained. The baseline below is reconstructed from the original project concept and is disclosed as a baseline, not as an original historical artifact.</p>
-      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px">
-        <figure><img src="/screenshots/ai-comparison/ai-slop-desktop.png" alt="Reconstructed AI Slop desktop dashboard" style="width:100%"><figcaption>AI Slop desktop baseline</figcaption></figure>
-        <figure><img src="/screenshots/ai-comparison/engineered-desktop.png" alt="Engineered FishTrack desktop dashboard" style="width:100%"><figcaption>Engineered desktop application</figcaption></figure>
-        <figure><img src="/screenshots/ai-comparison/ai-slop-mobile.png" alt="Reconstructed AI Slop mobile view" style="width:100%"><figcaption>AI Slop mobile baseline</figcaption></figure>
-        <figure><img src="/screenshots/ai-comparison/engineered-mobile.png" alt="Engineered FishTrack mobile view" style="width:100%"><figcaption>Engineered mobile application</figcaption></figure>
-      </div>
-      <h3>Workflow comparison</h3>
-      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px">
-        <figure><img src="/screenshots/ai-comparison/ai-slop-order-workflow.png" alt="Reconstructed AI Slop order workflow" style="width:100%"><figcaption>Reconstructed baseline order workflow</figcaption></figure>
-        <figure><img src="/screenshots/ai-comparison/engineered-order-workflow.png" alt="Engineered FishTrack order workflow" style="width:100%"><figcaption>Engineered order and delivery workflow</figcaption></figure>
+      <h2>Desktop screenshots</h2>
+      <div class="compare-pair">
+        <figure>
+          <img src="/screenshots/ai-comparison/ai-slop-desktop.png" alt="Placeholder: reconstructed mock, not authentic AI output">
+          <figcaption>Before placeholder — replace with authentic AI-generated desktop capture</figcaption>
+        </figure>
+        <figure>
+          <img src="/screenshots/ai-comparison/engineered-desktop.png" alt="FishTrack engineered desktop interface">
+          <figcaption>After — engineered FishTrack desktop capture</figcaption>
+        </figure>
       </div>
     </section>
+
+    <section class="card">
+      <h2>Phone screenshots</h2>
+      <div class="compare-pair">
+        <figure>
+          <img src="/screenshots/ai-comparison/ai-slop-mobile.png" alt="Placeholder: reconstructed mock, not authentic AI output">
+          <figcaption>Before placeholder — replace with authentic AI-generated phone capture</figcaption>
+        </figure>
+        <figure>
+          <img src="/screenshots/ai-comparison/engineered-mobile.png" alt="FishTrack engineered phone interface">
+          <figcaption>After — engineered FishTrack phone capture</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Order workflow screenshots</h2>
+      <div class="compare-pair">
+        <figure>
+          <img src="/screenshots/ai-comparison/ai-slop-order-workflow.png" alt="Placeholder: reconstructed order mock, not authentic AI output">
+          <figcaption>Before placeholder — replace with authentic AI-generated feature capture</figcaption>
+        </figure>
+        <figure>
+          <img src="/screenshots/ai-comparison/engineered-order-workflow.png" alt="FishTrack engineered order and delivery workflow">
+          <figcaption>After — engineered order and delivery workflow</figcaption>
+        </figure>
+      </div>
+    </section>
+
     <section class="card">
       <h2>Feature comparison</h2>
-      <div style="overflow:auto">
-      <table class="data-table"><thead><tr><th>Category</th><th>Before</th><th>Engineered</th></tr></thead><tbody>
-        <tr><td>Code structure</td><td>Single-page unreviewed mock</td><td>Express routes, middleware, services and SQLite modules</td></tr>
-        <tr><td>Readability</td><td>Limited labels and no modular intent</td><td>Named modules, role-aware UI and consistent components</td></tr>
-        <tr><td>Validation</td><td>Browser-only or absent</td><td>Server and browser validation</td></tr>
-        <tr><td>Error handling</td><td>Generic or silent failures</td><td>Consistent JSON errors and visible UI messages</td></tr>
-        <tr><td>Security</td><td>No role trust boundary</td><td>bcrypt, JWT, role middleware and webhook verification</td></tr>
-        <tr><td>Accessibility</td><td>Not specified</td><td>Semantic labels, live status and keyboard-visible controls</td></tr>
-        <tr><td>Responsiveness</td><td>Desktop-oriented</td><td>Responsive shell and mobile navigation</td></tr>
-        <tr><td>Performance</td><td>No cache or query structure</td><td>Prepared SQL and external API caches</td></tr>
-        <tr><td>Tests</td><td>No automated tests</td><td>Node built-in tests for business, API and external behavior</td></tr>
-        <tr><td>Documentation</td><td>None</td><td>API, architecture, database, testing and course-topic docs</td></tr>
-      </tbody></table>
+      <div class="compare-table-wrap">
+        <table class="data-table compare-table">
+          <thead><tr><th>Category</th><th>Before placeholder</th><th>Engineered</th></tr></thead>
+          <tbody>
+            <tr><td>Code structure</td><td>Reconstructed single-page mock; not authentic output</td><td>Express routes, controllers, services and SQLite modules</td></tr>
+            <tr><td>Readability</td><td>Limited labels and no modular intent</td><td>Named modules, role-aware UI and consistent components</td></tr>
+            <tr><td>Validation</td><td>Server validation not provided</td><td>Server and browser validation</td></tr>
+            <tr><td>Error handling</td><td>Failure behavior not provided</td><td>Consistent JSON errors and visible UI messages</td></tr>
+            <tr><td>Security</td><td>Authentication behavior not provided</td><td>bcrypt, JWT, role middleware and webhook verification</td></tr>
+            <tr><td>Accessibility</td><td>Not evaluated</td><td>Semantic labels, live status and keyboard-visible controls</td></tr>
+            <tr><td>Responsiveness</td><td>Not evaluated</td><td>Responsive shell and mobile navigation</td></tr>
+            <tr><td>Performance</td><td>Not evaluated</td><td>Prepared SQL and external API caches</td></tr>
+            <tr><td>Tests</td><td>Not provided</td><td>Node built-in tests for business, API and external behavior</td></tr>
+            <tr><td>Documentation</td><td>Not provided</td><td>API, architecture, database, testing and course-topic docs</td></tr>
+          </tbody>
+        </table>
       </div>
     </section>
   </main>
