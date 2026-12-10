@@ -1,5 +1,6 @@
 import bcrypt from "bcryptjs";
 import { openDatabase, initializeSchema, runTransaction } from "./database.js";
+import { fishCategoryDefinitions, fishCategoryForProduct } from "../utils/fishCategories.js";
 
 const db = openDatabase();
 initializeSchema(db);
@@ -53,24 +54,26 @@ const seed = () => runTransaction(db, () => {
   }
 
   const categories = [
-    ["Fresh Fish", "Freshly caught whole fish"],
+    ...fishCategoryDefinitions,
     ["Shellfish", "Crabs, shrimp and mollusks"],
+    ["Crustaceans", "Crabs, shrimp and other crustaceans"],
     ["Smoked Fish", "Smoked and dried fish products"],
-    ["Processed", "Fillets and processed seafood"]
+    ["Processed Seafood", "Fillets and other prepared seafood"]
   ];
-  for (let i = 1; i <= 16; i++) {
-    categories.push([`Fish Category ${i}`, `Fictional seafood category ${i}`]);
-  }
-  const categoryIds = categories.map(([name, description]) => Number(insertCategory.run(name, description).lastInsertRowid));
+  const categoryIds = new Map(categories.map(([name, description]) => [
+    name,
+    Number(insertCategory.run(name, description).lastInsertRowid)
+  ]));
   const fishNames = ["Bangus", "Tilapia", "Galunggong", "Tamban", "Dalagang Bukid", "Hasang"];
 
   for (let i = 1; i <= 24; i++) {
     const supplierId = supplierIds[(i - 1) % supplierIds.length];
-    const categoryId = categoryIds[(i - 1) % categoryIds.length];
+    const fishName = fishNames[(i - 1) % fishNames.length];
+    const categoryId = categoryIds.get(fishCategoryForProduct(fishName));
     const product = insertProduct.run(
       supplierId,
       categoryId,
-      `${fishNames[(i - 1) % fishNames.length]} ${i}`,
+      `${fishName} ${i}`,
       `Fictional sample seafood product ${i}`,
       i % 3 === 0 ? "pack" : "kg",
       120 + i * 7,

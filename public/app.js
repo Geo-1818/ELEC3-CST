@@ -5,9 +5,11 @@ const state = {
   token: localStorage.getItem("fishToken"),
   user: null,
   cart: JSON.parse(localStorage.getItem("fishCart") || "[]"),
+  paymentChannel: null,
   products: [],
   category: "all",
-  search: ""
+  search: "",
+  stopStockRefresh: null
 };
 
 const icons = {
@@ -49,12 +51,54 @@ function statusLabel(status) {
   return labels[status] || String(status || "Unknown").replaceAll("_", " ");
 }
 
+function paymentChannelLabel(channel) {
+  const labels = {
+    GCASH: "GCash",
+    PAYMAYA: "Maya",
+    CREDIT_CARD: "Credit/debit card",
+    BANK_TRANSFER: "Bank transfer"
+  };
+  return labels[channel] || "";
+}
+
 function toast(message, type = "success") {
   const node = document.createElement("div");
   node.className = `toast ${type === "error" ? "error" : ""}`;
   node.textContent = message;
   toastRegion.appendChild(node);
   setTimeout(() => node.remove(), 3600);
+}
+
+function stopStockRefresh() {
+  state.stopStockRefresh?.();
+  state.stopStockRefresh = null;
+}
+
+function startSupplierStockRefresh(refresh) {
+  stopStockRefresh();
+  if (state.user.role !== "supplier") return;
+  let active = true;
+  let refreshing = false;
+  const timer = setInterval(async () => {
+    if (!active || refreshing) return;
+    refreshing = true;
+    try {
+      await refresh(() => active);
+    } catch (error) {
+      if (active) {
+        stop();
+        toast(`Live stock updates stopped: ${error.message}`, "error");
+      }
+    } finally {
+      refreshing = false;
+    }
+  }, 3000);
+  const stop = () => {
+    active = false;
+    clearInterval(timer);
+    if (state.stopStockRefresh === stop) state.stopStockRefresh = null;
+  };
+  state.stopStockRefresh = stop;
 }
 
 async function api(path, options = {}) {
@@ -86,12 +130,12 @@ function brand() {
   return `<div class="brand"><div class="brand-mark">F</div><span>FishTrack</span></div>`;
 }
 
-function passwordField(name, label, value = "", placeholder = "") {
+function passwordField(name, label, value = "", placeholder = "", autocomplete = "new-password") {
   return `
     <div class="field">
       <label for="${name}">${escapeHtml(label)}</label>
       <div class="password-wrap">
-        <input id="${name}" name="${name}" type="password" value="${escapeHtml(value)}" placeholder="${escapeHtml(placeholder)}" autocomplete="${name === "password" ? "current-password" : "new-password"}">
+        <input id="${name}" name="${name}" type="password" value="${escapeHtml(value)}" placeholder="${escapeHtml(placeholder)}" autocomplete="${autocomplete}">
         <button class="password-toggle" type="button" data-toggle-password="${name}" aria-label="Show password">Show</button>
       </div>
       <div class="field-error" id="${name}Error"></div>
@@ -120,7 +164,7 @@ function renderAuth(mode) {
           <h1>${isRegister ? "Create an account" : "Welcome back"}</h1>
           <p class="auth-lead">${isRegister ? "Set up customer access to browse seafood and place delivery orders." : "Sign in to manage seafood orders and deliveries."}</p>
           <div id="authAlert"></div>
-          <form id="authForm" novalidate>
+          <form id="authForm" novalidate autocomplete="${isRegister ? "on" : "off"}">
             ${isRegister ? `
               <div class="field"><label for="name">Full name</label><input id="name" name="name" autocomplete="name" placeholder="Juan Dela Cruz"><div class="field-error" id="nameError"></div></div>
               <div class="form-grid">
@@ -129,10 +173,10 @@ function renderAuth(mode) {
             ` : ""}
             <div class="field">
               <label for="email">Email address</label>
-              <input id="email" name="email" type="email" autocomplete="email" placeholder="name@example.com" ${!isRegister ? 'value="customer1@fish.test"' : ""}>
+              <input id="email" name="email" type="email" autocomplete="${isRegister ? "email" : "off"}" placeholder="name@example.com" value="">
               <div class="field-error" id="emailError"></div>
             </div>
-            ${isRegister ? passwordField("password", "Password") : passwordField("password", "Password", "TestPass123!")}
+            ${isRegister ? passwordField("password", "Password") : passwordField("password", "Password", "", "", "off")}
             ${isRegister ? `
               <div class="field"><label for="address">Delivery address</label><textarea id="address" name="address" placeholder="House, street, city"></textarea></div>
             ` : ""}
@@ -213,7 +257,10 @@ function navItems() {
     items.push({ id: "products", label: "Products", icon: icons.products }, { id: "inventory", label: "Inventory", icon: icons.inventory });
   }
   if (["admin", "supplier", "delivery"].includes(role)) items.push({ id: "deliveries", label: "Deliveries", icon: icons.deliveries });
-  if (role === "admin") items.push({ id: "users", label: "Users", icon: icons.users });
+  if (role === "admin") {
+    items.push({ id: "users", label: "Users", icon: icons.users });
+    items.push({ id: "create-accounts", label: "Create Accounts", icon: "+" });
+  }
   items.push({ id: "profile", label: "Profile", icon: icons.profile });
   return items;
 }
@@ -401,23 +448,39 @@ function renderProductGrid() {
     grid.innerHTML = `<div class="empty">No products match your filters</div>`;
     return;
   }
-  grid.innerHTML = products.map((product) => `
-    <article class="product-card">
-      <div class="product-visual" aria-hidden="true">◉</div>
-      <div class="product-card-body">
-        <span class="product-category">${escapeHtml(product.category_name || "Seafood")}</span>
-        <h3>${escapeHtml(product.name)}</h3>
-        <p>${escapeHtml(product.description || "Fresh wholesale seafood")}</p>
-        <div class="product-meta">
-          <span class="price">${peso(product.price)}/${escapeHtml(product.unit || "kg")}</span>
-          <span class="stock ${Number(product.quantity) <= Number(product.low_stock_threshold || 10) ? "low" : ""}">${product.quantity} available</span>
+  grid.innerHTML = products.map((product) => {
+    const available = Math.max(0, Number(product.quantity) - cartQuantityFor(product.id));
+    const inCart = cartQuantityFor(product.id);
+    const unit = product.unit || "kg";
+    const stockState = available === 0 ? "out" : available <= Number(product.low_stock_threshold || 10) ? "low" : "";
+    return `
+      <article class="product-card">
+        <div class="product-visual" aria-hidden="true">◉</div>
+        <div class="product-card-body">
+          <span class="product-category">${escapeHtml(product.category_name || "Seafood")}</span>
+          <h3>${escapeHtml(product.name)}</h3>
+          <p>${escapeHtml(product.description || "Fresh wholesale seafood")}</p>
+          <div class="product-meta">
+            <span class="product-price"><strong>${peso(product.price)}</strong><small>per ${escapeHtml(unit)}</small></span>
+            <span class="stock ${stockState}">${available === 0 ? "Out of stock" : `${available} available`}</span>
+          </div>
+          ${state.user.role === "customer" ? `
+            <div class="product-card-actions">
+              <span class="product-cart-count" aria-live="polite">${inCart ? `${inCart} in your cart` : "&nbsp;"}</span>
+              <button class="btn btn-block" data-add-product="${product.id}" aria-label="Add ${escapeHtml(product.name)} to cart" ${available < 1 ? "disabled" : ""}>
+                ${available === 0 ? "Out of stock" : inCart ? "Add another" : "Add to cart"}
+              </button>
+            </div>` : ""}
         </div>
-        ${state.user.role === "customer" ? `<button class="btn btn-block btn-small" style="margin-top:12px" data-add-product="${product.id}" ${Number(product.quantity) < 1 ? "disabled" : ""}>Add to cart</button>` : ""}
-      </div>
-    </article>`).join("");
+      </article>`;
+  }).join("");
   grid.querySelectorAll("[data-add-product]").forEach((button) => {
     button.addEventListener("click", () => addToCart(Number(button.dataset.addProduct)));
   });
+}
+
+function cartQuantityFor(productId) {
+  return Number(state.cart.find((item) => item.productId === productId)?.quantity || 0);
 }
 
 function addToCart(productId) {
@@ -432,6 +495,7 @@ function addToCart(productId) {
   if (existing) existing.quantity = quantity;
   else state.cart.push({ productId, quantity, name: product.name, price: Number(product.price), unit: product.unit, quantityAvailable: Number(product.quantity) });
   localStorage.setItem("fishCart", JSON.stringify(state.cart));
+  renderProductGrid();
   toast(`${product.name} added to cart.`);
   const button = document.querySelector("#openCart");
   if (button) button.textContent = `View cart (${state.cart.reduce((sum, item) => sum + item.quantity, 0)})`;
@@ -447,6 +511,18 @@ async function renderCart() {
       <aside class="panel"><div class="panel-head"><h2>Order summary</h2></div><div class="panel-body">
         <div class="field"><label for="deliveryAddress">Delivery address</label><textarea id="deliveryAddress" name="deliveryAddress" placeholder="House, street, city"></textarea></div>
         <div class="field"><label for="deliveryFee">Delivery fee</label><input id="deliveryFee" type="number" min="0" step="1" value="80"></div>
+        <fieldset class="field payment-methods">
+          <legend>Payment method</legend>
+          <label class="payment-option">
+            <input type="radio" name="paymentMethod" value="cash_on_delivery" checked>
+            <span><strong>Cash on delivery</strong><small>Pay the delivery person when your order arrives.</small></span>
+          </label>
+          <label class="payment-option">
+            <input type="radio" name="paymentMethod" value="online">
+            <span><strong>Online payment</strong><small>Choose GCash, Maya, card, or bank transfer.</small></span>
+          </label>
+          <button class="text-button" id="changePaymentChannel" type="button" hidden>Choose online payment method</button>
+        </fieldset>
         <div id="cartSummary"></div>
         <button class="btn btn-block" id="submitOrder" type="button">Place order</button>
       </div></aside>
@@ -458,6 +534,74 @@ async function renderCart() {
   renderCartItems();
   document.querySelector("#submitOrder").addEventListener("click", submitOrder);
   document.querySelector("#deliveryFee").addEventListener("input", renderCartSummary);
+  document.querySelectorAll('input[name="paymentMethod"]').forEach((input) => {
+    input.addEventListener("change", () => {
+      if (input.value === "online") openOnlinePaymentModal();
+      else {
+        state.paymentChannel = null;
+        updatePaymentAction();
+      }
+    });
+  });
+  document.querySelector("#changePaymentChannel").addEventListener("click", openOnlinePaymentModal);
+}
+
+function openOnlinePaymentModal() {
+  const subtotal = state.cart.reduce((sum, item) => sum + item.price * item.quantity, 0);
+  const fee = Math.max(0, Number(document.querySelector("#deliveryFee")?.value) || 0);
+  const hadChannel = Boolean(state.paymentChannel);
+  const modal = document.createElement("div");
+  modal.className = "modal-backdrop";
+  modal.innerHTML = `
+    <section class="modal" role="dialog" aria-modal="true" aria-label="Choose online payment method">
+      <div class="modal-head"><h2>Online payment</h2><button class="text-button" data-close-online-payment type="button">Cancel</button></div>
+      <div class="modal-body">
+        <div class="field"><label for="onlinePaymentChannel">Payment method</label>
+          <select id="onlinePaymentChannel">
+            <option value="GCASH">GCash</option>
+            <option value="PAYMAYA">Maya</option>
+            <option value="CREDIT_CARD">Credit/debit card</option>
+            <option value="BANK_TRANSFER">Bank transfer</option>
+          </select>
+        </div>
+        <div class="summary-row total"><span>Amount due</span><span>${peso(subtotal + fee)}</span></div>
+        <p class="payment-security-note">You’ll enter account or card details on Xendit’s secure checkout. FishTrack does not ask for or store your banking passwords or payment credentials. Available channels depend on gateway setup.</p>
+        <div class="modal-actions"><button class="btn" id="confirmOnlinePayment" type="button">Continue</button></div>
+      </div>
+    </section>`;
+  document.body.appendChild(modal);
+  const channelSelect = modal.querySelector("#onlinePaymentChannel");
+  channelSelect.value = state.paymentChannel || "GCASH";
+  const cancel = () => {
+    modal.remove();
+    if (!hadChannel) {
+      document.querySelector('input[name="paymentMethod"][value="cash_on_delivery"]').checked = true;
+      state.paymentChannel = null;
+    }
+    updatePaymentAction();
+  };
+  modal.querySelector("[data-close-online-payment]").addEventListener("click", cancel);
+  modal.addEventListener("click", (event) => {
+    if (event.target === modal) cancel();
+  });
+  modal.querySelector("#confirmOnlinePayment").addEventListener("click", () => {
+    state.paymentChannel = channelSelect.value;
+    modal.remove();
+    updatePaymentAction();
+  });
+}
+
+function updatePaymentAction() {
+  const online = document.querySelector('input[name="paymentMethod"][value="online"]')?.checked;
+  const submit = document.querySelector("#submitOrder");
+  const changeChannel = document.querySelector("#changePaymentChannel");
+  if (submit) submit.textContent = online ? "Place order & pay" : "Place order";
+  if (changeChannel) {
+    changeChannel.hidden = !online;
+    changeChannel.textContent = state.paymentChannel
+      ? `Payment method: ${paymentChannelLabel(state.paymentChannel)} (change)`
+      : "Choose online payment method";
+  }
 }
 
 function renderCartItems() {
@@ -519,8 +663,10 @@ function renderCartSummary() {
 async function submitOrder() {
   const address = document.querySelector("#deliveryAddress").value.trim();
   const fee = Number(document.querySelector("#deliveryFee").value);
+  const paymentMethod = document.querySelector('input[name="paymentMethod"]:checked')?.value || "cash_on_delivery";
   if (!address) return toast("Delivery address is required.", "error");
   if (!Number.isFinite(fee) || fee < 0) return toast("Delivery fee must be zero or more.", "error");
+  if (paymentMethod === "online" && !state.paymentChannel) return toast("Choose an online payment method first.", "error");
   const submit = document.querySelector("#submitOrder");
   submit.disabled = true;
   submit.textContent = "Submitting...";
@@ -530,11 +676,27 @@ async function submitOrder() {
       body: JSON.stringify({
         deliveryAddress: address,
         deliveryFee: fee,
+        paymentMethod,
         items: state.cart.map((item) => ({ productId: item.productId, quantity: item.quantity }))
       })
     });
     state.cart = [];
     localStorage.removeItem("fishCart");
+    if (paymentMethod === "online") {
+      try {
+        const payment = await api(`/api/payments/${result.id}/request`, {
+          method: "POST",
+          body: JSON.stringify({ paymentChannel: state.paymentChannel })
+        });
+        if (!payment.checkoutUrl) throw new Error("The payment provider did not return a checkout link.");
+        window.location.assign(payment.checkoutUrl);
+        return;
+      } catch (error) {
+        location.hash = "#/orders";
+        toast(`Order #${result.id} was placed, but online checkout could not be started. Open order details to try again. ${error.message}`, "error");
+        return;
+      }
+    }
     toast(`Order #${result.id} submitted successfully.`);
     location.hash = "#/orders";
   } catch (error) {
@@ -590,25 +752,65 @@ async function openOrderDetails(orderId) {
     const order = await api(`/api/orders/${orderId}`);
     const statuses = ["pending", "confirmed", "preparing", "ready", "assigned", "in_transit", "delivered"];
     const currentIndex = statuses.indexOf(order.status);
+    const paymentMethodLabel = order.payment?.method === "cash_on_delivery"
+      ? "Cash on delivery"
+      : `Online payment${paymentChannelLabel(order.payment?.channel) ? ` (${paymentChannelLabel(order.payment.channel)})` : ""}`;
+    const activeDeliveryStatuses = ["assigned", "picked_up", "in_transit"];
+    const canConfirmDelivered = activeDeliveryStatuses.includes(order.delivery?.status)
+      && (state.user.role === "admin"
+        || state.user.role === "delivery" && order.delivery.personnel_id === state.user.id
+        || state.user.role === "customer" && order.customer_id === state.user.id);
+    const itemCount = (order.items || []).reduce((sum, item) => sum + item.quantity, 0);
     const modal = document.createElement("div");
     modal.className = "modal-backdrop";
     modal.innerHTML = `
-      <section class="modal" role="dialog" aria-modal="true" aria-label="Order details">
-        <div class="modal-head"><h2>Order #${order.id}</h2><button class="text-button" data-close-modal type="button">Close</button></div>
+      <section class="modal order-details-modal" role="dialog" aria-modal="true" aria-label="Order details">
+        <div class="modal-head"><div><span class="modal-kicker">Order details</span><h2>#${order.id}</h2></div><button class="text-button" data-close-modal type="button">Close</button></div>
         <div class="modal-body">
-          <div class="summary-row"><span>Status</span><span class="status ${escapeHtml(order.status)}">${statusLabel(order.status)}</span></div>
-          <div class="timeline">${statuses.map((status, index) => `<div class="timeline-step ${index <= currentIndex ? "done" : ""}">${statusLabel(status)}</div>`).join("")}</div>
-          <div class="summary-row"><span>Address</span><strong>${escapeHtml(order.delivery_address)}</strong></div>
-          <div class="table-wrap"><table><thead><tr><th>Item</th><th>Qty</th><th>Price</th><th>Subtotal</th></tr></thead><tbody>
+          <section class="order-progress">
+            <div class="order-progress-head"><strong>Delivery progress</strong><span class="status ${escapeHtml(order.status)}">${statusLabel(order.status)}</span></div>
+            <div class="timeline">${statuses.map((status, index) => `<div class="timeline-step ${index <= currentIndex ? "done" : ""}">${statusLabel(status)}</div>`).join("")}</div>
+          </section>
+          <div class="order-info-grid">
+            <section class="order-info-card"><span>Deliver to</span><strong>${escapeHtml(order.delivery_address)}</strong></section>
+            <section class="order-info-card"><span>Payment</span><strong>${paymentMethodLabel}</strong>${order.payment ? `<small>${statusLabel(order.payment.status)}</small>` : ""}</section>
+          </div>
+          <section class="order-items-section">
+            <div class="order-section-heading"><h3>Items</h3><span>${itemCount} ${itemCount === 1 ? "item" : "items"}</span></div>
+            <div class="table-wrap"><table><thead><tr><th>Item</th><th>Qty</th><th>Price</th><th>Subtotal</th></tr></thead><tbody>
             ${(order.items || []).map((item) => `<tr><td>${escapeHtml(item.name)}</td><td>${item.quantity}</td><td>${peso(item.unit_price)}</td><td>${peso(item.subtotal)}</td></tr>`).join("")}
-          </tbody></table></div>
-          <div class="summary-row"><span>Delivery fee</span><strong>${peso(order.delivery_fee)}</strong></div>
-          <div class="summary-row total"><span>Total</span><span>${peso(order.total)}</span></div>
+            </tbody></table></div>
+          </section>
+          <div class="order-totals">
+            <div class="summary-row"><span>Delivery fee</span><strong>${peso(order.delivery_fee)}</strong></div>
+            <div class="summary-row total"><span>Total</span><span>${peso(order.total)}</span></div>
+          </div>
+          ${canConfirmDelivered ? `<div class="order-actions">
+            <button class="btn btn-block" data-mark-delivered="${order.id}" type="button">Confirmed delivered</button>
+          </div>` : ""}
         </div>
       </section>`;
     document.body.appendChild(modal);
     modal.querySelector("[data-close-modal]").addEventListener("click", () => modal.remove());
     modal.addEventListener("click", (event) => { if (event.target === modal) modal.remove(); });
+    modal.querySelector("[data-mark-delivered]")?.addEventListener("click", async (event) => {
+      const button = event.currentTarget;
+      button.disabled = true;
+      button.textContent = "Updating delivery...";
+      try {
+        await api(`/api/deliveries/${order.id}/status`, {
+          method: "PATCH",
+          body: JSON.stringify({ status: "delivered" })
+        });
+        modal.remove();
+        toast(`Order #${order.id} marked as delivered.`);
+        renderOrders();
+      } catch (error) {
+        toast(error.message, "error");
+        button.disabled = false;
+        button.textContent = "Confirmed delivered";
+      }
+    });
   } catch (error) {
     toast(error.message, "error");
   }
@@ -618,13 +820,19 @@ async function renderInventory() {
   if (!["admin", "supplier"].includes(state.user.role)) return location.hash = "#/dashboard";
   const target = renderShell("Inventory");
   target.innerHTML = `
-    <div class="page-head"><div><h1>Inventory</h1><p>Monitor stock levels and adjust inventory through the backend</p></div></div>
+    <div class="page-head"><div><h1>Inventory</h1><p>${state.user.role === "supplier" ? "Stock levels refresh automatically every 3 seconds." : "Monitor stock levels and adjust inventory through the backend."}</p></div></div>
     <div class="toolbar"><div class="search"><input id="inventorySearch" type="search" placeholder="Search product"></div></div>
     <section class="panel"><div id="inventoryTable" class="table-wrap"><div class="loading"><div class="spinner"></div></div></div></section>`;
   try {
     window.currentInventory = await api("/api/inventory");
     renderInventoryTable();
     document.querySelector("#inventorySearch").addEventListener("input", renderInventoryTable);
+    startSupplierStockRefresh(async (isActive) => {
+      const inventory = await api("/api/inventory");
+      if (!isActive() || !document.querySelector("#inventoryTable")) return;
+      window.currentInventory = inventory;
+      renderInventoryTable();
+    });
   } catch (error) {
     document.querySelector("#inventoryTable").innerHTML = `<div class="form-alert">${escapeHtml(error.message)}</div>`;
   }
@@ -702,6 +910,12 @@ async function renderProducts() {
     window.productOptions = { suppliers, categories };
     window.currentManagedProducts = products;
     renderProductTable();
+    startSupplierStockRefresh(async (isActive) => {
+      const latestProducts = await api("/api/products");
+      if (!isActive() || !document.querySelector("#productTable")) return;
+      window.currentManagedProducts = latestProducts;
+      renderProductTable();
+    });
   } catch (error) {
     document.querySelector("#productTable").innerHTML = `<div class="form-alert">${escapeHtml(error.message)}</div>`;
   }
@@ -825,18 +1039,86 @@ async function renderDeliveries() {
 function renderDeliveryTable() {
   const container = document.querySelector("#deliveryTable");
   const deliveries = window.currentDeliveries || [];
+  const canAssign = ["admin", "supplier"].includes(state.user.role);
   if (!deliveries.length) {
     container.innerHTML = `<div class="empty">No deliveries found</div>`;
     return;
   }
   container.innerHTML = `<table><thead><tr><th>Order</th><th>Address</th><th>Status</th><th>Personnel</th><th>Distance</th><th>ETA</th></tr></thead><tbody>
     ${deliveries.map((delivery) => `
-      <tr data-select-delivery="${delivery.order_id}" style="cursor:pointer"><td><strong>#${delivery.order_id}</strong></td><td>${escapeHtml(delivery.delivery_address || "Not provided")}</td><td><span class="status ${escapeHtml(delivery.status)}">${statusLabel(delivery.status)}</span></td><td>${delivery.personnel_id ? `Personnel ${delivery.personnel_id}` : "Unassigned"}</td><td>${delivery.distance_km ? `${delivery.distance_km} km` : "—"}</td><td>${delivery.estimated_minutes ? `${delivery.estimated_minutes} min` : "—"}</td></tr>`).join("")}
+      <tr data-select-delivery="${delivery.order_id}" style="cursor:pointer"><td><strong>#${delivery.order_id}</strong></td><td>${escapeHtml(delivery.delivery_address || "Not provided")}</td><td><span class="status ${delivery.status === "assigned" && delivery.order_status === "confirmed" ? "confirmed" : escapeHtml(delivery.status)}">${delivery.status === "assigned" && delivery.order_status === "confirmed" ? "Confirmed" : statusLabel(delivery.status)}</span></td><td>${delivery.personnel_id
+        ? `<div class="assigned-rider"><button class="assigned-rider-button" type="button" disabled>Assigned delivery rider</button><small>${escapeHtml(delivery.personnel_name || `Personnel ${delivery.personnel_id}`)}</small></div>`
+        : canAssign
+          ? `<button class="btn btn-secondary btn-small" data-assign-delivery="${delivery.order_id}" type="button">Available Delivery Personnel</button>`
+          : "Unassigned"}</td><td>${delivery.distance_km ? `${delivery.distance_km} km` : "—"}</td><td>${delivery.estimated_minutes ? `${delivery.estimated_minutes} min` : "—"}</td></tr>`).join("")}
   </tbody></table>`;
   container.querySelectorAll("[data-select-delivery]").forEach((row) => {
     row.addEventListener("click", () => showDeliveryMap(deliveries.find((delivery) => delivery.order_id === Number(row.dataset.selectDelivery))));
   });
+  container.querySelectorAll("[data-assign-delivery]").forEach((button) => {
+    button.addEventListener("click", (event) => {
+      event.stopPropagation();
+      openAvailablePersonnelModal(Number(button.dataset.assignDelivery));
+    });
+  });
   showDeliveryMap(deliveries[0]);
+}
+
+async function openAvailablePersonnelModal(orderId) {
+  const modal = document.createElement("div");
+  modal.className = "modal-backdrop";
+  modal.innerHTML = `
+    <section class="modal" role="dialog" aria-modal="true" aria-label="Available delivery personnel">
+      <div class="modal-head"><h2>Assign delivery for Order #${orderId}</h2><button class="text-button" data-close-riders type="button">Close</button></div>
+      <div class="modal-body"><div id="availablePersonnel" class="rider-list"><div class="loading"><div class="spinner"></div></div></div></div>
+    </section>`;
+  document.body.appendChild(modal);
+  const close = () => modal.remove();
+  modal.querySelector("[data-close-riders]").addEventListener("click", close);
+  modal.addEventListener("click", (event) => {
+    if (event.target === modal) close();
+  });
+
+  const list = modal.querySelector("#availablePersonnel");
+  try {
+    const personnel = await api("/api/deliveries/available-personnel");
+    if (!modal.isConnected) return;
+    if (!personnel.length) {
+      list.innerHTML = `<div class="empty">No delivery personnel are available right now.</div>`;
+      return;
+    }
+    list.innerHTML = personnel.map((person) => `
+      <div class="rider-option">
+        <div><strong>${escapeHtml(person.name)}</strong><small>${escapeHtml(person.phone || "No phone number")}</small></div>
+        <button class="btn btn-small" data-assign-rider="${person.id}" type="button">Assign</button>
+      </div>`).join("");
+    list.querySelectorAll("[data-assign-rider]").forEach((button) => {
+      button.addEventListener("click", async () => {
+        button.disabled = true;
+        button.textContent = "Assigning...";
+        try {
+          await api(`/api/deliveries/${orderId}/assign`, {
+            method: "PATCH",
+            body: JSON.stringify({ personnelId: Number(button.dataset.assignRider) })
+          });
+          modal.remove();
+          toast(`Delivery personnel assigned to Order #${orderId}.`);
+          try {
+            window.currentDeliveries = await api("/api/deliveries");
+            renderDeliveryTable();
+          } catch (error) {
+            toast(`Assignment saved, but the delivery list could not refresh: ${error.message}`, "error");
+          }
+        } catch (error) {
+          toast(error.message, "error");
+          button.disabled = false;
+          button.textContent = "Assign";
+        }
+      });
+    });
+  } catch (error) {
+    list.innerHTML = `<div class="form-alert">${escapeHtml(error.message)}</div>`;
+  }
 }
 
 async function showDeliveryMap(delivery) {
@@ -888,6 +1170,81 @@ async function renderUsers() {
   } catch (error) {
     document.querySelector("#usersTable").innerHTML = `<div class="form-alert">${escapeHtml(error.message)}</div>`;
   }
+}
+
+async function renderCreateAccounts() {
+  if (state.user.role !== "admin") return location.hash = "#/dashboard";
+  const target = renderShell("Create Accounts");
+  target.innerHTML = `
+    <div class="page-head"><div><h1>Create staff accounts</h1><p>Set up supplier and delivery rider access for FishTrack.</p></div></div>
+    <div class="panel-grid account-creation-layout">
+      <section class="panel">
+        <div class="panel-head"><h2>Account details</h2></div>
+        <form id="staffAccountForm" class="panel-body">
+          <div id="accountFormAlert" aria-live="polite"></div>
+          <div class="field"><label for="accountRole">Account type</label><select id="accountRole" name="role"><option value="supplier">Supplier</option><option value="delivery">Delivery rider</option></select></div>
+          <div class="field" id="businessNameField"><label for="accountBusinessName">Business name</label><input id="accountBusinessName" name="businessName" autocomplete="organization" required></div>
+          <div class="form-grid">
+            <div class="field"><label for="accountName">Full name</label><input id="accountName" name="name" autocomplete="name" required></div>
+            <div class="field"><label for="accountEmail">Email</label><input id="accountEmail" name="email" type="email" autocomplete="email" required></div>
+          </div>
+          <div class="form-grid">
+            <div class="field"><label for="accountPassword">Temporary password</label><input id="accountPassword" name="password" type="password" minlength="8" autocomplete="new-password" required><small>At least 8 characters. Share it securely with the new account holder.</small></div>
+            <div class="field"><label for="accountPhone">Phone</label><input id="accountPhone" name="phone" type="tel" autocomplete="tel"></div>
+          </div>
+          <div class="field"><label for="accountAddress">Address</label><textarea id="accountAddress" name="address" autocomplete="street-address"></textarea></div>
+          <button class="btn" id="createStaffAccount" type="submit">Create account</button>
+        </form>
+      </section>
+      <section class="panel account-creation-help">
+        <div class="panel-head"><h2>Account access</h2></div>
+        <div class="panel-body">
+          <p><strong>Suppliers</strong> receive a supplier profile and can manage their products, inventory and orders.</p>
+          <p><strong>Delivery riders</strong> can sign in to view and update deliveries assigned to them.</p>
+          <p>Each account is created as active. The email must not already belong to another account.</p>
+        </div>
+      </section>
+    </div>`;
+  const form = document.querySelector("#staffAccountForm");
+  const roleSelect = document.querySelector("#accountRole");
+  const businessNameField = document.querySelector("#businessNameField");
+  const businessNameInput = document.querySelector("#accountBusinessName");
+  const formAlert = document.querySelector("#accountFormAlert");
+  const submitButton = document.querySelector("#createStaffAccount");
+  const updateSupplierFields = () => {
+    const isSupplier = roleSelect.value === "supplier";
+    businessNameField.hidden = !isSupplier;
+    businessNameInput.required = isSupplier;
+    if (!isSupplier) businessNameInput.value = "";
+  };
+  roleSelect.addEventListener("change", updateSupplierFields);
+  updateSupplierFields();
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const data = Object.fromEntries(new FormData(form));
+    const accountType = data.role === "supplier" ? "Supplier" : "Delivery rider";
+    submitButton.disabled = true;
+    submitButton.textContent = "Creating account...";
+    formAlert.className = "";
+    formAlert.textContent = "";
+    try {
+      await api("/api/users", {
+        method: "POST",
+        body: JSON.stringify(data)
+      });
+      form.reset();
+      updateSupplierFields();
+      formAlert.className = "form-alert success";
+      formAlert.textContent = `${accountType} account created successfully.`;
+      toast(`${accountType} account created.`);
+    } catch (error) {
+      formAlert.className = "form-alert";
+      formAlert.textContent = error.message;
+    } finally {
+      submitButton.disabled = false;
+      submitButton.textContent = "Create account";
+    }
+  });
 }
 
 function renderUsersTable() {
@@ -951,6 +1308,7 @@ async function renderProfile() {
 }
 
 async function router() {
+  stopStockRefresh();
   const route = routeName();
   if (route === "login" || route === "register") {
     renderAuth(route);
@@ -969,6 +1327,7 @@ async function router() {
     products: renderProducts,
     deliveries: renderDeliveries,
     users: renderUsers,
+    "create-accounts": renderCreateAccounts,
     profile: renderProfile
   };
   (routes[route] || renderDashboard)();

@@ -24,17 +24,18 @@ Base URL: `/api`. Errors use `{ "error": "...", "code": "..." }`.
 | GET | `/api/inventory` | Inventory and low-stock view | None | 200 array | Admin/Supplier |
 | POST | `/api/inventory/:productId/adjust` | Adjust stock | `{quantity,type,note}` | 200 inventory | Admin/Supplier |
 | GET | `/api/inventory/:productId/transactions` | Stock history | None | 200 array | Admin/Supplier |
-| POST | `/api/orders` | Create order | `{items,deliveryAddress,deliveryFee}` | 201 order | Customer |
+| POST | `/api/orders` | Create order and deduct the purchased quantity from inventory | `{items,deliveryAddress,deliveryFee,paymentMethod}` (`paymentMethod`: `cash_on_delivery` or `online`; defaults to `online`) | 201 order | Customer |
 | GET | `/api/orders` | Role-filtered orders | None | 200 array | Authenticated |
 | GET | `/api/orders/:id` | Order detail | None | 200 order with items | Authorized |
 | PATCH | `/api/orders/:id/status` | Transition order status | `{status,rejectionReason}` | 200 order | Role-appropriate |
 | DELETE | `/api/orders/:id` | Delete eligible order | None | 204 | Customer/Admin |
 | GET | `/api/deliveries` | List deliveries | None | 200 array | Authenticated |
-| PATCH | `/api/deliveries/:orderId/assign` | Assign rider | `{personnelId}` | 200 delivery | Admin/Supplier |
+| GET | `/api/deliveries/available-personnel` | List active delivery personnel without an active assignment | None | 200 personnel array | Admin/Supplier |
+| PATCH | `/api/deliveries/:orderId/assign` | Assign rider and confirm order | `{personnelId}` | 200 delivery | Admin/Supplier |
 | GET | `/api/payments` | List payments | None | 200 array | Admin |
 | GET | `/api/payments/online/status` | Read provider integration status | None | 200 status | Admin |
 | GET | `/api/payments/online` | Paginate online payment records | `page`, `limit` | 200 `{records,pagination}` | Admin |
-| POST | `/api/payments/:orderId/request` | Create a Xendit sandbox invoice | None | 201 checkout | Customer/Admin |
+| POST | `/api/payments/:orderId/request` | Create or return an online Xendit invoice | Optional `{paymentChannel}`: `GCASH`, `PAYMAYA`, `CREDIT_CARD`, or `BANK_TRANSFER` | 201 checkout | Customer/Admin |
 | POST | `/api/payments/webhook` | Provider webhook | Provider event JSON | 200 received | Signature/token |
 | GET | `/api/reports/summary` | Summary report | None | 200 summary | Admin/Supplier |
 | GET | `/api/reports/orders.csv` | Download and save a role-scoped order report | None | 200 `text/csv` attachment | Admin/Supplier |

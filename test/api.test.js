@@ -106,6 +106,42 @@ test("customer cannot access administrator routes", async () => {
   assert.equal(response.status, 403);
 });
 
+test("administrator can create supplier and delivery rider accounts", async () => {
+  const adminToken = jwt.sign({ id: 2, role: "admin" }, process.env.JWT_SECRET);
+  const options = {
+    method: "POST",
+    headers: { Authorization: `Bearer ${adminToken}`, "Content-Type": "application/json" }
+  };
+  const supplierResponse = await fetch(`${baseUrl}/api/users`, {
+    ...options,
+    body: JSON.stringify({
+      name: "New Supplier",
+      email: "new-supplier@test.local",
+      password: "SupplierPass123!",
+      role: "supplier",
+      businessName: "North Shore Seafood",
+      address: "Dagupan City",
+      phone: "09170000000"
+    })
+  });
+  assert.equal(supplierResponse.status, 201);
+  const supplier = await supplierResponse.json();
+  assert.equal(supplier.role, "supplier");
+  assert.equal(db.prepare("SELECT business_name FROM suppliers WHERE user_id=?").get(supplier.id).business_name, "North Shore Seafood");
+
+  const riderResponse = await fetch(`${baseUrl}/api/users`, {
+    ...options,
+    body: JSON.stringify({
+      name: "New Rider",
+      email: "new-rider@test.local",
+      password: "RiderPass123!",
+      role: "delivery"
+    })
+  });
+  assert.equal(riderResponse.status, 201);
+  assert.equal((await riderResponse.json()).role, "delivery");
+});
+
 test("expired JWT is rejected", async () => {
   const token = jwt.sign({ id: 1, role: "customer" }, process.env.JWT_SECRET, { expiresIn: -1 });
   const response = await fetch(`${baseUrl}/api/auth/me`, {
@@ -196,8 +232,20 @@ test("payment request reports missing Xendit configuration", async () => {
     body: "{}"
   });
   assert.equal(response.status, 503);
-  assert.equal((await response.json()).code, "PAYMENT_NOT_CONFIGURED");
+  const body = await response.json();
+  assert.equal(body.code, "PAYMENT_NOT_CONFIGURED");
+  assert.equal(body.error, "Xendit integration is not configured");
   process.env.XENDIT_SECRET_KEY = previousKey;
+});
+
+test("payment request rejects an unsupported online channel", async () => {
+  const customerToken = jwt.sign({ id: 1, role: "customer" }, process.env.JWT_SECRET);
+  const response = await fetch(`${baseUrl}/api/payments/1/request`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${customerToken}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ paymentChannel: "UNSUPPORTED" })
+  });
+  assert.equal(response.status, 400);
 });
 
 test("customer can only see own deliveries", async () => {
@@ -210,6 +258,93 @@ test("customer can only see own deliveries", async () => {
   const deliveries = await response.json();
   assert.equal(deliveries.length, 1);
   assert.equal(deliveries[0].delivery_address, "Test Address");
+});
+
+test("customer can confirm only their own active delivery as delivered", async () => {
+  const ownOrderId = Number(db.prepare("INSERT INTO orders (customer_id,supplier_id,delivery_address) VALUES (?,?,?)")
+    .run(1, 1, "Customer delivery").lastInsertRowid);
+  db.prepare("INSERT INTO deliveries (order_id,status) VALUES (?,'assigned')").run(ownOrderId);
+  const otherCustomerId = Number(db.prepare("INSERT INTO users (name,email,password_hash,role) VALUES (?,?,?,?)")
+    .run("Other Customer", "other-customer@test.local", "hash", "customer").lastInsertRowid);
+  const otherOrderId = Number(db.prepare("INSERT INTO orders (customer_id,supplier_id,delivery_address) VALUES (?,?,?)")
+    .run(otherCustomerId, 1, "Other customer delivery").lastInsertRowid);
+  db.prepare("INSERT INTO deliveries (order_id,status) VALUES (?,'assigned')").run(otherOrderId);
+  const customerToken = jwt.sign({ id: 1, role: "customer" }, process.env.JWT_SECRET);
+  const options = {
+    method: "PATCH",
+    headers: { Authorization: `Bearer ${customerToken}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ status: "delivered" })
+  };
+
+  const otherOrderResponse = await fetch(`${baseUrl}/api/deliveries/${otherOrderId}/status`, options);
+  assert.equal(otherOrderResponse.status, 403);
+  assert.equal(db.prepare("SELECT status FROM orders WHERE id=?").get(otherOrderId).status, "pending");
+
+  const ownOrderResponse = await fetch(`${baseUrl}/api/deliveries/${ownOrderId}/status`, options);
+  assert.equal(ownOrderResponse.status, 200);
+  assert.equal(db.prepare("SELECT status FROM orders WHERE id=?").get(ownOrderId).status, "delivered");
+  assert.equal(db.prepare("SELECT status FROM deliveries WHERE order_id=?").get(ownOrderId).status, "delivered");
+});
+
+test("supplier can assign an unassigned delivery to an available rider", async () => {
+  const busyRiderId = Number(db.prepare("INSERT INTO users (name,email,password_hash,role) VALUES (?,?,?,?)")
+    .run("Busy Rider", "busy-rider@test.local", "hash", "delivery").lastInsertRowid);
+  const availableRiderId = Number(db.prepare("INSERT INTO users (name,email,password_hash,role) VALUES (?,?,?,?)")
+    .run("Available Rider", "available-rider@test.local", "hash", "delivery").lastInsertRowid);
+  const busyOrderId = Number(db.prepare("INSERT INTO orders (customer_id,supplier_id,delivery_address) VALUES (?,?,?)")
+    .run(1, 1, "Busy Rider Delivery").lastInsertRowid);
+  db.prepare("INSERT INTO deliveries (order_id,personnel_id,status) VALUES (?,?,'assigned')").run(busyOrderId, busyRiderId);
+  const newOrderId = Number(db.prepare("INSERT INTO orders (customer_id,supplier_id,delivery_address) VALUES (?,?,?)")
+    .run(1, 1, "Available Rider Delivery").lastInsertRowid);
+  db.prepare("INSERT INTO deliveries (order_id,status) VALUES (?,'pending')").run(newOrderId);
+
+  const supplierToken = jwt.sign({ id: 3, role: "supplier" }, process.env.JWT_SECRET);
+  const availableResponse = await fetch(`${baseUrl}/api/deliveries/available-personnel`, {
+    headers: { Authorization: `Bearer ${supplierToken}` }
+  });
+  assert.equal(availableResponse.status, 200);
+  const riders = await availableResponse.json();
+  const provisionedRiderId = db.prepare("SELECT id FROM users WHERE email=?").get("new-rider@test.local").id;
+  assert.ok(riders.some((rider) => rider.id === availableRiderId));
+  assert.ok(riders.some((rider) => rider.id === provisionedRiderId));
+  assert.equal(riders.some((rider) => rider.id === busyRiderId), false);
+
+  const assignmentResponse = await fetch(`${baseUrl}/api/deliveries/${newOrderId}/assign`, {
+    method: "PATCH",
+    headers: { Authorization: `Bearer ${supplierToken}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ personnelId: availableRiderId })
+  });
+  assert.equal(assignmentResponse.status, 200);
+  assert.equal((await assignmentResponse.json()).personnel_id, availableRiderId);
+  assert.equal(db.prepare("SELECT status FROM orders WHERE id=?").get(newOrderId).status, "confirmed");
+
+  const deliveriesResponse = await fetch(`${baseUrl}/api/deliveries`, {
+    headers: { Authorization: `Bearer ${supplierToken}` }
+  });
+  const deliveries = await deliveriesResponse.json();
+  assert.equal(deliveries.find((delivery) => delivery.order_id === newOrderId).personnel_name, "Available Rider");
+  const remainingRiders = await (await fetch(`${baseUrl}/api/deliveries/available-personnel`, {
+    headers: { Authorization: `Bearer ${supplierToken}` }
+  })).json();
+  assert.deepEqual(remainingRiders.map((rider) => rider.id), [provisionedRiderId]);
+
+  const riderToken = jwt.sign({ id: availableRiderId, role: "delivery" }, process.env.JWT_SECRET);
+  const riderOrdersResponse = await fetch(`${baseUrl}/api/orders`, {
+    headers: { Authorization: `Bearer ${riderToken}` }
+  });
+  const riderOrders = await riderOrdersResponse.json();
+  assert.deepEqual(riderOrders.map((order) => order.id), [newOrderId]);
+  const riderOrderResponse = await fetch(`${baseUrl}/api/orders/${newOrderId}`, {
+    headers: { Authorization: `Bearer ${riderToken}` }
+  });
+  assert.equal((await riderOrderResponse.json()).delivery.personnel_id, availableRiderId);
+  const deliveredResponse = await fetch(`${baseUrl}/api/deliveries/${newOrderId}/status`, {
+    method: "PATCH",
+    headers: { Authorization: `Bearer ${riderToken}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ status: "delivered" })
+  });
+  assert.equal(deliveredResponse.status, 200);
+  assert.equal(db.prepare("SELECT status FROM orders WHERE id=?").get(newOrderId).status, "delivered");
 });
 
 test("rider cannot view deliveries assigned to another rider", async () => {
@@ -265,13 +400,108 @@ test("customer can create an order and receives 201", async (t) => {
     };
   });
   const customerToken = jwt.sign({ id: 1, role: "customer" }, process.env.JWT_SECRET);
+  const startingStock = db.prepare("SELECT quantity FROM inventory WHERE product_id=1").get().quantity;
   const response = await fetch(`${baseUrl}/api/orders`, {
     method: "POST",
     headers: { Authorization: `Bearer ${customerToken}`, "Content-Type": "application/json" },
     body: JSON.stringify({ items: [{ productId: 1, quantity: 1 }], deliveryAddress: "Unique API Test Address" })
   });
   assert.equal(response.status, 201);
-  assert.equal((await response.json()).status, "pending");
+  const order = await response.json();
+  assert.equal(order.status, "pending");
+  assert.equal(db.prepare("SELECT quantity FROM inventory WHERE product_id=1").get().quantity, startingStock - 1);
+});
+
+test("customer can place a cash-on-delivery order", async (t) => {
+  const realFetch = globalThis.fetch;
+  t.mock.method(globalThis, "fetch", async (input, options) => {
+    if (String(input).startsWith("http://127.0.0.1")) return realFetch(input, options);
+    return {
+      ok: true,
+      status: 200,
+      json: async () => [{ lat: "14.5", lon: "121.0", display_name: "Test delivery address" }]
+    };
+  });
+  const customerToken = jwt.sign({ id: 1, role: "customer" }, process.env.JWT_SECRET);
+  const response = await fetch(`${baseUrl}/api/orders`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${customerToken}`, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      items: [{ productId: 1, quantity: 1 }],
+      deliveryAddress: "Cash on Delivery Test Address",
+      paymentMethod: "cash_on_delivery"
+    })
+  });
+  assert.equal(response.status, 201);
+  const order = await response.json();
+  assert.equal(db.prepare("SELECT provider FROM payments WHERE order_id=?").get(order.id).provider, "cash_on_delivery");
+  const detailsResponse = await fetch(`${baseUrl}/api/orders/${order.id}`, {
+    headers: { Authorization: `Bearer ${customerToken}` }
+  });
+  assert.equal((await detailsResponse.json()).payment.method, "cash_on_delivery");
+});
+
+test("order confirmation does not deduct stock twice and cancellation restores it", async (t) => {
+  const realFetch = globalThis.fetch;
+  t.mock.method(globalThis, "fetch", async (input, options) => {
+    if (String(input).startsWith("http://127.0.0.1")) return realFetch(input, options);
+    return {
+      ok: true,
+      status: 200,
+      json: async () => [{ lat: "14.5", lon: "121.0", display_name: "Test delivery address" }]
+    };
+  });
+  const customerToken = jwt.sign({ id: 1, role: "customer" }, process.env.JWT_SECRET);
+  const supplierToken = jwt.sign({ id: 3, role: "supplier" }, process.env.JWT_SECRET);
+  const stockBefore = db.prepare("SELECT quantity FROM inventory WHERE product_id=1").get().quantity;
+  const createResponse = await fetch(`${baseUrl}/api/orders`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${customerToken}`, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      items: [{ productId: 1, quantity: 2 }],
+      deliveryAddress: "Order stock lifecycle test",
+      paymentMethod: "cash_on_delivery"
+    })
+  });
+  assert.equal(createResponse.status, 201);
+  const order = await createResponse.json();
+  assert.equal(db.prepare("SELECT quantity FROM inventory WHERE product_id=1").get().quantity, stockBefore - 2);
+
+  const confirmResponse = await fetch(`${baseUrl}/api/orders/${order.id}/status`, {
+    method: "PATCH",
+    headers: { Authorization: `Bearer ${supplierToken}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ status: "confirmed" })
+  });
+  assert.equal(confirmResponse.status, 200);
+  assert.equal(db.prepare("SELECT quantity FROM inventory WHERE product_id=1").get().quantity, stockBefore - 2);
+
+  const cancelResponse = await fetch(`${baseUrl}/api/orders/${order.id}/status`, {
+    method: "PATCH",
+    headers: { Authorization: `Bearer ${supplierToken}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ status: "cancelled" })
+  });
+  assert.equal(cancelResponse.status, 200);
+  assert.equal(db.prepare("SELECT quantity FROM inventory WHERE product_id=1").get().quantity, stockBefore);
+  const deleteResponse = await fetch(`${baseUrl}/api/orders/${order.id}`, {
+    method: "DELETE",
+    headers: { Authorization: `Bearer ${customerToken}` }
+  });
+  assert.equal(deleteResponse.status, 204);
+  assert.equal(db.prepare("SELECT quantity FROM inventory WHERE product_id=1").get().quantity, stockBefore);
+});
+
+test("order creation rejects an unsupported payment method", async () => {
+  const customerToken = jwt.sign({ id: 1, role: "customer" }, process.env.JWT_SECRET);
+  const response = await fetch(`${baseUrl}/api/orders`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${customerToken}`, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      items: [{ productId: 1, quantity: 1 }],
+      deliveryAddress: "Invalid Payment Test Address",
+      paymentMethod: "barter"
+    })
+  });
+  assert.equal(response.status, 400);
 });
 
 test("administrator can create a product and receives 201", async () => {

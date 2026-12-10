@@ -1,6 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import fs from "node:fs";
 import path from "node:path";
+import { fishCategoryDefinitions, fishCategoryForProduct } from "../utils/fishCategories.js";
 
 export function openDatabase(databasePath = process.env.DATABASE_PATH || "./data/fish-tracker.db") {
   // node:sqlite DatabaseSync is synchronous and appropriate for this small local-file case study.
@@ -78,6 +79,7 @@ export function initializeSchema(db) {
       subtotal REAL NOT NULL DEFAULT 0,
       delivery_fee REAL NOT NULL DEFAULT 0,
       total REAL NOT NULL DEFAULT 0,
+      inventory_deducted INTEGER NOT NULL DEFAULT 0,
       rejection_reason TEXT,
       created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
       updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
@@ -109,6 +111,7 @@ export function initializeSchema(db) {
       currency TEXT NOT NULL DEFAULT 'PHP',
       status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','paid','failed','cancelled','expired')),
       checkout_url TEXT,
+      payment_channel TEXT,
       created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
       updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
     );
@@ -139,6 +142,39 @@ export function initializeSchema(db) {
     CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status);
     CREATE INDEX IF NOT EXISTS idx_inventory_quantity ON inventory(quantity);
   `);
+  const paymentColumns = db.prepare("PRAGMA table_info(payments)").all().map((column) => column.name);
+  if (!paymentColumns.includes("payment_channel")) {
+    db.exec("ALTER TABLE payments ADD COLUMN payment_channel TEXT");
+  }
+  const orderColumns = db.prepare("PRAGMA table_info(orders)").all().map((column) => column.name);
+  if (!orderColumns.includes("inventory_deducted")) {
+    db.exec("ALTER TABLE orders ADD COLUMN inventory_deducted INTEGER NOT NULL DEFAULT 0");
+    db.exec("UPDATE orders SET inventory_deducted=1 WHERE status IN ('confirmed','preparing','ready','assigned','in_transit','delivered')");
+  }
+  migrateSeedFishCategories(db);
+}
+
+function migrateSeedFishCategories(db) {
+  const placeholders = db.prepare("SELECT id,name FROM categories WHERE name LIKE 'Fish Category %'").all();
+  const seededProducts = db.prepare("SELECT id,name FROM products WHERE description LIKE 'Fictional sample seafood product %'").all();
+  if (!placeholders.length && !seededProducts.length) return;
+  runTransaction(db, () => {
+    const insertCategory = db.prepare("INSERT INTO categories (name,description) VALUES (?,?) ON CONFLICT(name) DO NOTHING");
+    for (const [name, description] of fishCategoryDefinitions) insertCategory.run(name, description);
+    const categoryIds = new Map(db.prepare("SELECT id,name FROM categories").all().map((category) => [category.name, category.id]));
+    const updateProduct = db.prepare("UPDATE products SET category_id=? WHERE id=?");
+    for (const product of seededProducts) {
+      const categoryName = fishCategoryForProduct(product.name);
+      if (categoryName) updateProduct.run(categoryIds.get(categoryName), product.id);
+    }
+    const removeEmptyPlaceholder = db.prepare(`
+      DELETE FROM categories
+      WHERE id=? AND NOT EXISTS (SELECT 1 FROM products WHERE category_id=?)
+    `);
+    for (const category of placeholders) {
+      if (/^Fish Category \d+$/.test(category.name)) removeEmptyPlaceholder.run(category.id, category.id);
+    }
+  });
 }
 
 export function runTransaction(db, work) {

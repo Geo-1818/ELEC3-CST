@@ -1,5 +1,11 @@
-import { notFound, forbidden } from "../utils/errors.js";
-import { createXenditInvoice, xenditMode, xenditConfigured, xenditWebhookConfigured } from "../services/paymentService.js";
+import { notFound, forbidden, badRequest } from "../utils/errors.js";
+import {
+  createXenditInvoice,
+  isSupportedXenditPaymentChannel,
+  xenditMode,
+  xenditConfigured,
+  xenditWebhookConfigured
+} from "../services/paymentService.js";
 
 export function createPaymentsController(db) {
   return {
@@ -29,12 +35,25 @@ export function createPaymentsController(db) {
       if (!order) return next(notFound("Order"));
       if (req.user.role === "customer" && order.customer_id !== req.user.id) return next(forbidden());
       const payment = db.prepare("SELECT * FROM payments WHERE order_id=?").get(orderId);
+      if (!payment) return next(notFound("Payment"));
+      if (payment.provider === "cash_on_delivery") return next(badRequest("Cash-on-delivery orders do not use online checkout"));
+      const paymentChannel = req.body.paymentChannel ?? payment.payment_channel;
+      if (paymentChannel && !isSupportedXenditPaymentChannel(paymentChannel)) {
+        return next(badRequest("Choose a supported online payment method"));
+      }
+      if (payment.payment_channel && paymentChannel && payment.payment_channel !== paymentChannel) {
+        return next(badRequest("This order already has a different online payment method selected"));
+      }
       if (payment.status === "paid") return res.json({ reference: payment.provider_reference, amount: payment.amount, currency: payment.currency, status: "paid", checkoutUrl: null, testMode: false });
       if (payment.provider_reference && payment.checkout_url && payment.status === "pending") {
         return res.status(201).json({ reference: payment.provider_reference, amount: payment.amount, currency: payment.currency, status: "pending", checkoutUrl: payment.checkout_url, testMode: false });
       }
       try {
-        const invoice = await createXenditInvoice(order, payment);
+        if (paymentChannel && !payment.payment_channel) {
+          db.prepare("UPDATE payments SET payment_channel=?,updated_at=CURRENT_TIMESTAMP WHERE order_id=?")
+            .run(paymentChannel, orderId);
+        }
+        const invoice = await createXenditInvoice(order, payment, paymentChannel);
         db.prepare("UPDATE payments SET provider_reference=?,checkout_url=?,status='pending',updated_at=CURRENT_TIMESTAMP WHERE order_id=?")
           .run(invoice.providerReference, invoice.checkoutUrl, orderId);
         res.status(201).json({ reference: invoice.externalId, providerReference: invoice.providerReference, amount: order.total, currency: "PHP", status: "pending", checkoutUrl: invoice.checkoutUrl, testMode: false });

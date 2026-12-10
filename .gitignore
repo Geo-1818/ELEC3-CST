@@ -11,3 +11,11 @@ exports/
 coverage/
 .DS_Store
 
+
+# SQLite database files
+data/*.db
+data/*.db-shm
+data/*.db-wal
+
+# Application logs
+logs/*.log
