@@ -8,6 +8,7 @@
     :root {
       color-scheme: light dark;
       --live: #16866f;
+      --built: #3d6470;
       --inactive: #68757c;
       --simulated: #9b5b00;
       --planned: #65489a;
@@ -21,6 +22,7 @@
     .legend { margin-top: 16px; }
     .tag { display: inline-block; padding: 6px 10px; border-radius: 999px; color: white; font-size: 13px; font-weight: 700; }
     .live { background: var(--live); }
+    .built { background: var(--built); }
     .inactive { background: var(--inactive); }
     .simulated { background: var(--simulated); }
     .planned { background: var(--planned); }
@@ -49,10 +51,11 @@
       <h1>Fish Supplier Order &amp; Delivery Tracker</h1>
       <p>FishTrack is a role-based Node.js system for seafood ordering, inventory, fulfillment, delivery tracking, and sandbox-only online payments.</p>
       <div class="legend" aria-label="Status legend">
-        <span class="tag live">Live: built and running locally</span>
+        <span class="tag live">Deployed: responding on Render</span>
+        <span class="tag built">Built: implemented in the app</span>
         <span class="tag inactive">Inactive: configured but not enabled</span>
         <span class="tag simulated">Simulated: test-mode behavior</span>
-        <span class="tag planned">Planned: not deployed or verified</span>
+        <span class="tag planned">Remaining: evidence or setup outstanding</span>
       </div>
     </header>
 
@@ -63,26 +66,26 @@
     <div class="connector">HTTPS · JSON</div>
 
     <section class="layer">
-      <div class="layer-heading"><h2>2. Hosting and delivery</h2><span class="tag planned">Render service not deployed</span></div>
-      <p>Local Node.js server runs the app. A Render service configuration is present in the repository; no public live URL or durable hosted database is configured. GitHub stores source. External requests go to Nominatim, OSRM and OpenStreetMap tiles; Xendit is restricted to development-mode credentials.</p>
+      <div class="layer-heading"><h2>2. Hosting and delivery</h2><span class="tag live">Deployed on Render</span></div>
+      <p>The public Render service is reachable at <a href="https://elec3-cst.onrender.com/">elec3-cst.onrender.com</a>; its health endpoint returned <code>{"status":"ok","service":"fish-supplier-tracker"}</code> when checked on December 11, 2026. GitHub stores the source. The Render configuration does not define a persistent disk, so SQLite data should be treated as ephemeral and may be lost when the service restarts or redeploys. External requests use Nominatim, OSRM and OpenStreetMap tiles; Xendit is restricted to development-mode credentials.</p>
     </section>
     <div class="connector">HTTPS · REST · Webhook callback</div>
 
     <section class="layer">
-      <div class="layer-heading"><h2>3. Frontend</h2><span class="tag live">Live</span></div>
+      <div class="layer-heading"><h2>3. Frontend</h2><span class="tag built">Built</span></div>
       <p>Responsive HTML, CSS and browser JavaScript in <code>public/</code>. The interface provides role-aware pages, form validation, loading/error messages, Leaflet delivery maps and a documented comparison page.</p>
     </section>
     <div class="connector">Fetch API · Bearer JWT · JSON</div>
 
     <section class="layer">
-      <div class="layer-heading"><h2>4. Backend</h2><span class="tag live">Live</span></div>
+      <div class="layer-heading"><h2>4. Backend</h2><span class="tag built">Built</span></div>
       <p>Express 5 app and resource routes; JSON parsing, Helmet, CORS, request logging, JWT authentication, role checks and JSON error handling; controllers for users, products, inventory, orders, deliveries, payments, reports and external services; order, payment and external-API service modules.</p>
     </section>
     <div class="connector">Prepared SQL · database transactions · asynchronous HTTPS API calls</div>
 
     <section class="layer">
-      <div class="layer-heading"><h2>5. Data</h2><span class="tag inactive">SQLite is local-only</span></div>
-      <p>SQLite tables: users, suppliers, categories, products, inventory, inventory transactions, orders, order items, deliveries, payments, notifications, audit logs and idempotency requests. The local database is not durable on a host without persistent storage.</p>
+      <div class="layer-heading"><h2>5. Data</h2><span class="tag inactive">SQLite has no persistent disk</span></div>
+      <p>The app stores users, suppliers, categories, products, inventory, inventory transactions, orders, order items, deliveries, payments, notifications, audit logs and idempotency requests in SQLite. The Render configuration does not attach persistent storage; hosted data is therefore not guaranteed to survive a restart or redeploy. Configure a persistent database before relying on hosted records.</p>
     </section>
     <div class="connector">Server-side HTTPS requests · map tiles loaded in the browser</div>
 
@@ -93,10 +96,10 @@
 
     <h2>Build and deployment pipeline</h2>
     <div class="pipeline">
-      <div class="step"><span class="tag live">Live</span><br>Local development and tests</div>
-      <div class="step"><span class="tag live">Live</span><br>GitHub repository</div>
-      <div class="step"><span class="tag planned">Planned</span><br>Render build and service</div>
-      <div class="step"><span class="tag planned">Planned</span><br>Public live URL</div>
+      <div class="step"><span class="tag built">Built</span><br>Local development and tests</div>
+      <div class="step"><span class="tag built">Source</span><br>GitHub repository</div>
+      <div class="step"><span class="tag live">Deployed</span><br>Render build and service</div>
+      <div class="step"><span class="tag live">Reachable</span><br><a href="https://elec3-cst.onrender.com/">Public live URL</a></div>
     </div>
 
     <h2>Key runtime flows</h2>
@@ -126,7 +129,7 @@
 
     <section class="layer">
       <h2>Legend and scope note</h2>
-      <p><span class="tag live">Live</span> built and running locally. <span class="tag inactive">Inactive</span> not enabled or not durable. <span class="tag simulated">Simulated</span> test-mode provider behavior only. <span class="tag planned">Planned</span> not deployed. Remaining work includes the live deployment, a verified Xendit sandbox transaction, and authentic AI-baseline evidence; production payments are not built or allowed.</p>
+      <p><span class="tag live">Deployed</span> public Render service was reachable when checked; availability can change. <span class="tag built">Built</span> implemented in the application. <span class="tag inactive">Inactive</span> not enabled or not durable. <span class="tag simulated">Simulated</span> test-mode provider behavior only. <span class="tag planned">Remaining</span> a verified Xendit sandbox transaction and authentic AI-baseline evidence are still outstanding; hosted SQLite has no configured persistent disk, and production payments are not built or allowed.</p>
     </section>
   </main>
 </body>

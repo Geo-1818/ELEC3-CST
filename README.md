@@ -2,7 +2,7 @@
 
 FishTrack (ELEC3 CS-07) is an Express and SQLite application for managing fish supplier orders, inventory, delivery, and sandbox payment workflows.
 
-**Live URL:** Not deployed (live deployment is outside the scope of this work).
+**Live URL:** [https://elec3-cst.onrender.com/](https://elec3-cst.onrender.com/) (Render; health endpoint verified on December 11, 2026).
 
 ## 2. Problem statement, objectives, and intended users
 
@@ -55,7 +55,7 @@ The before/after comparison images are listed in [the comparison page](public/co
 
 ## 5. System architecture
 
-The running application serves the architecture page at [`/architecture`](http://localhost:3000/architecture); the source document is [docs/architecture.html](docs/architecture.html).
+The running application serves the architecture page at [`/architecture`](https://elec3-cst.onrender.com/architecture) (or locally at `http://localhost:3000/architecture`); the source document is [docs/architecture.html](docs/architecture.html).
 
 ```mermaid
 flowchart LR
@@ -349,7 +349,7 @@ Test result capture: `TODO(team): add screenshot of the final npm test output`
 
 ## 13. Deployment
 
-The repository includes [render.yaml](render.yaml) for a Render Node web service.
+The application is deployed as a Render Node web service at [https://elec3-cst.onrender.com/](https://elec3-cst.onrender.com/). Its `/api/health` endpoint returned a healthy response when verified on December 11, 2026. The repository includes [render.yaml](render.yaml) for the service configuration.
 
 1. Connect the GitHub repository to Render and create a Blueprint/web service.
 2. Confirm Node 22 is selected and use the configured build command `npm install` and start command `npm start`.
@@ -357,7 +357,7 @@ The repository includes [render.yaml](render.yaml) for a Render Node web service
 4. Add `XENDIT_SECRET_KEY` and `XENDIT_WEBHOOK_TOKEN` as private values only when sandbox payment tests are needed.
 5. Keep `XENDIT_MODE=sandbox`; never use production payment credentials for the case study.
 
-The server reads `process.env.PORT`, binds to `0.0.0.0`, opens a browser only for an interactive non-production local run, and automatically seeds when the database has no users. A Render free web service can sleep after 15 minutes without inbound traffic. It has no permanent disk by default: its local SQLite file is not durable across redeploys, so the database resets and the app auto-seeds on an empty database. A live deployment URL still requires the team to deploy and verify it.
+The server reads `process.env.PORT`, binds to `0.0.0.0`, opens a browser only for an interactive non-production local run, and automatically seeds when the database has no users. A Render free web service can sleep after 15 minutes without inbound traffic. The current [render.yaml](render.yaml) does not configure a persistent disk, so hosted SQLite data is not durable across restarts or redeploys; use persistent storage before relying on hosted records. Availability should be rechecked because a successful health check only confirms that the service was responding at the time.
 
 ## 14. AI Slop vs. engineered
 

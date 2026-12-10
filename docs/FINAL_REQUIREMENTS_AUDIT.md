@@ -1,6 +1,6 @@
 # Requirements Audit
 
-Compared with the attached ELEC3 case-study guide. Live deployment is intentionally excluded from this task. "Complete locally" means implemented in the repository; it does not claim an externally hosted service or transaction has been verified.
+Compared with the attached ELEC3 case-study guide. The Render service is now deployed and its health endpoint was reachable when checked on December 11, 2026; this does not verify durable hosted data or a completed payment transaction.
 
 | Guide section | Status | Repository evidence | Remaining work |
 |---|---|---|---|
@@ -13,7 +13,7 @@ Compared with the attached ELEC3 case-study guide. Live deployment is intentiona
 | 7. Payments | Sandbox-only behavior enforced; provider evidence partial | Checkout requires `XENDIT_MODE=sandbox` and an `xnd_development_` key; checkout is labeled test mode; webhook verifies its configured callback token and amount when supplied | Configure team-owned sandbox credentials, complete a sandbox transaction, and capture the requested proof |
 | 8. AI comparison | Incomplete by design | In-app Compare page and six image assets exist; placeholder baseline is explicitly labeled reconstructed | Supply authentic untouched generated baseline, prompt/tool/date, same-size screenshots and test results for both versions |
 | 9. Optional design tools | Optional | No extra paid tooling required | None |
-| 10. Architecture page | Complete locally | `/architecture` serves [architecture.html](architecture.html); responsive layers, statuses, pipeline, flows, legend and unbuilt items | Recheck after the team updates actual hosting status |
+| 10. Architecture page | Updated for deployed service | `/architecture` serves [architecture.html](architecture.html); shows the Render URL, verified health response, application layers, runtime flows and ephemeral SQLite caveat | Recheck availability and update status if hosting or persistence changes |
 | 11. GitHub collaboration | Team action required | Repository remote and feature branch exist | Ensure every member's own account has contributor commits and a reviewed PR; verify collaborator access and README identities |
 | 12. README | Present, team details incomplete | All 16 requested headings appear in order; endpoint, topic, environment, seed, test, AI and architecture documentation included | Confirm member usernames/AI disclosure and add missing screenshots and payment proof |
 | 13. Deployment | Excluded from this task | `render.yaml` is present, but no live URL is claimed | Deploy and test separately when the team is ready |
