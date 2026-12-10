@@ -12,12 +12,17 @@ describe("calculateOrderTotals", () => {
   test("treats missing fee as zero at the boundary", () => {
     assert.deepEqual(calculateOrderTotals([{ quantity: 1, unitPrice: 100 }], 0), { subtotal: 100, deliveryFee: 0, total: 100 });
   });
+  test("clamps a negative delivery fee to zero", () => {
+    assert.deepEqual(calculateOrderTotals([{ quantity: 1, unitPrice: 100 }], -25), { subtotal: 100, deliveryFee: 0, total: 100 });
+  });
 });
 
 describe("validateOrderItems", () => {
   test("accepts valid items", () => assert.deepEqual(validateOrderItems([{ productId: 1, quantity: 2 }]), [{ productId: 1, quantity: 2 }]));
   test("rejects empty items", () => assert.throws(() => validateOrderItems([]), /required/));
   test("rejects zero quantity", () => assert.throws(() => validateOrderItems([{ productId: 1, quantity: 0 }]), /positive/));
+  test("accepts quantity exactly one", () => assert.deepEqual(validateOrderItems([{ productId: 1, quantity: 1 }]), [{ productId: 1, quantity: 1 }]));
+  test("rejects duplicate product IDs", () => assert.throws(() => validateOrderItems([{ productId: 1, quantity: 1 }, { productId: 1, quantity: 2 }]), /Duplicate/));
 });
 
 describe("transitionOrder", () => {

@@ -13,6 +13,7 @@ export function validateOrderItems(items) {
 }
 
 export function calculateOrderTotals(items, deliveryFee = 0) {
+  // Pure synchronous calculation: no database, network, or filesystem side effects.
   if (!Array.isArray(items)) throw badRequest("Order items must be an array");
   const subtotal = items.reduce((sum, item) => sum + item.quantity * item.unitPrice, 0);
   const fee = Math.max(0, Number(deliveryFee) || 0);

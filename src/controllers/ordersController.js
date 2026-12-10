@@ -1,6 +1,7 @@
 import { validateOrderItems, calculateOrderTotals, transitionOrder } from "../services/orderService.js";
 import { geocodeAddress } from "../services/externalService.js";
 import { runTransaction } from "../db/database.js";
+import { orderEvents } from "../events/orderEvents.js";
 import { badRequest, forbidden, notFound } from "../utils/errors.js";
 
 export function createOrdersController(db) {
@@ -89,6 +90,7 @@ export function createOrdersController(db) {
           db.prepare("UPDATE deliveries SET status=? WHERE order_id=?").run(nextStatus === "delivered" ? "delivered" : nextStatus === "in_transit" ? "in_transit" : "pending", id);
         });
       } catch (error) { return next(error); }
+      orderEvents.emit("order:statusChanged", { db, orderId: id, customerId: order.customer_id, status: nextStatus });
       res.json(db.prepare("SELECT * FROM orders WHERE id=?").get(id));
     },
     remove(req, res, next) {

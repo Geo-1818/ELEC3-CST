@@ -4,6 +4,8 @@ import { createReportsController } from "../controllers/reportsController.js";
 
 export function createReportsRouter(db) {
   const router = Router();
-  router.get("/summary", authenticate, authorize("admin", "supplier"), createReportsController(db).summary);
+  const controller = createReportsController(db);
+  router.get("/summary", authenticate, authorize("admin", "supplier"), controller.summary);
+  router.get("/orders.csv", authenticate, authorize("admin", "supplier"), controller.ordersCsv);
   return router;
 }

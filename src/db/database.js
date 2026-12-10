@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 export function openDatabase(databasePath = process.env.DATABASE_PATH || "./data/fish-tracker.db") {
+  // node:sqlite DatabaseSync is synchronous and appropriate for this small local-file case study.
   fs.mkdirSync(path.dirname(databasePath), { recursive: true });
   const db = new DatabaseSync(databasePath);
   db.exec("PRAGMA foreign_keys = ON");

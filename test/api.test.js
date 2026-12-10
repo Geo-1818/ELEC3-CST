@@ -245,3 +245,76 @@ test("comparison route and screenshot references are available", async () => {
     assert.equal(image.status, 200, name);
   }
 });
+
+test("customer can create an order and receives 201", async (t) => {
+  const realFetch = globalThis.fetch;
+  t.mock.method(globalThis, "fetch", async (input, options) => {
+    if (String(input).startsWith("http://127.0.0.1")) return realFetch(input, options);
+    return {
+      ok: true,
+      status: 200,
+      json: async () => [{ lat: "14.5", lon: "121.0", display_name: "Test delivery address" }]
+    };
+  });
+  const customerToken = jwt.sign({ id: 1, role: "customer" }, process.env.JWT_SECRET);
+  const response = await fetch(`${baseUrl}/api/orders`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${customerToken}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ items: [{ productId: 1, quantity: 1 }], deliveryAddress: "Unique API Test Address" })
+  });
+  assert.equal(response.status, 201);
+  assert.equal((await response.json()).status, "pending");
+});
+
+test("administrator can create a product and receives 201", async () => {
+  const adminToken = jwt.sign({ id: 2, role: "admin" }, process.env.JWT_SECRET);
+  const response = await fetch(`${baseUrl}/api/products`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${adminToken}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ supplierId: 1, categoryId: 1, name: "API Created Product", price: 180, quantity: 4 })
+  });
+  assert.equal(response.status, 201);
+  assert.equal((await response.json()).name, "API Created Product");
+});
+
+test("administrator can update a product and receives 200", async () => {
+  const adminToken = jwt.sign({ id: 2, role: "admin" }, process.env.JWT_SECRET);
+  const response = await fetch(`${baseUrl}/api/products/1`, {
+    method: "PUT",
+    headers: { Authorization: `Bearer ${adminToken}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ price: 160 })
+  });
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).price, 160);
+});
+
+test("missing order returns 404 JSON", async () => {
+  const customerToken = jwt.sign({ id: 1, role: "customer" }, process.env.JWT_SECRET);
+  const response = await fetch(`${baseUrl}/api/orders/999999`, {
+    headers: { Authorization: `Bearer ${customerToken}` }
+  });
+  assert.equal(response.status, 404);
+  assert.equal((await response.json()).code, "NOT_FOUND");
+});
+
+test("invalid product payload returns 400", async () => {
+  const adminToken = jwt.sign({ id: 2, role: "admin" }, process.env.JWT_SECRET);
+  const response = await fetch(`${baseUrl}/api/products`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${adminToken}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ supplierId: 1, categoryId: 1, price: 100 })
+  });
+  assert.equal(response.status, 400);
+  assert.equal((await response.json()).code, "VALIDATION_ERROR");
+});
+
+test("order report downloads as CSV for an administrator", async () => {
+  const adminToken = jwt.sign({ id: 2, role: "admin" }, process.env.JWT_SECRET);
+  const response = await fetch(`${baseUrl}/api/reports/orders.csv`, {
+    headers: { Authorization: `Bearer ${adminToken}` }
+  });
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get("content-type"), /^text\/csv/);
+  assert.match(response.headers.get("content-disposition"), /orders\.csv/);
+  assert.match(await response.text(), /customer_id/);
+});

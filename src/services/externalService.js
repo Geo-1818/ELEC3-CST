@@ -1,15 +1,25 @@
+import { recordCallDuration } from "../middleware/logger.js";
+
 const cache = new Map();
 
 async function fetchJson(url, options = {}) {
-  const response = await fetch(url, {
+  const startedAt = Date.now();
+  const label = `External API ${String(url)}`;
+  // Network fetch and JSON parsing are asynchronous I/O; await keeps callers readable.
+  return fetch(url, {
     ...options,
     headers: { "User-Agent": "FishTrackerCaseStudy/1.0 (ELEC3 course project)", ...options.headers },
     signal: AbortSignal.timeout(5000)
-  }).then((res) => res).catch((error) => {
-    throw new Error(error.name === "TimeoutError" ? "External service timed out" : "External service is unavailable");
-  }).finally(() => {});
-  if (!response.ok) throw new Error(`External service returned HTTP ${response.status}`);
-  return response.json();
+  }).then((response) => {
+    if (!response.ok) throw new Error(`External service returned HTTP ${response.status}`);
+    return response.json();
+  }).catch((error) => {
+    const message = error instanceof Error ? error.message : "";
+    if (message.startsWith("External service returned HTTP")) throw error;
+    if (error instanceof Error && error.name === "TimeoutError") throw new Error("External service timed out");
+    if (error instanceof SyntaxError) throw new Error("External service returned invalid JSON");
+    throw new Error("External service is unavailable");
+  }).finally(() => recordCallDuration(label, Date.now() - startedAt));
 }
 
 export async function geocodeAddress(address) {
