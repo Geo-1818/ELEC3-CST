@@ -1,5 +1,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import { openDatabase, initializeSchema } from "../src/db/database.js";
@@ -316,5 +318,7 @@ test("order report downloads as CSV for an administrator", async () => {
   assert.equal(response.status, 200);
   assert.match(response.headers.get("content-type"), /^text\/csv/);
   assert.match(response.headers.get("content-disposition"), /orders\.csv/);
-  assert.match(await response.text(), /customer_id/);
+  const body = await response.text();
+  assert.match(body, /customer_id/);
+  assert.equal(await readFile(path.resolve("exports", "orders.csv"), "utf8"), body);
 });
