@@ -1,7 +1,0 @@
-2026-12-07T03:59:08.679Z GET /api/health 200 6ms
-2026-12-07T03:59:08.790Z POST /api/auth/register 400 50ms
-2026-12-07T03:59:08.812Z GET /api/not-a-resource 404 5ms
-2026-12-07T03:59:44.453Z GET /api/health 200 7ms
-2026-12-07T03:59:44.520Z POST /api/auth/register 400 45ms
-2026-12-07T03:59:44.541Z GET /api/not-a-resource 404 2ms
-2026-12-07T04:00:07.179Z GET /api/health 200 8ms

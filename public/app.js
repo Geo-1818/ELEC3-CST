@@ -125,7 +125,6 @@ function renderAuth(mode) {
               <div class="field"><label for="name">Full name</label><input id="name" name="name" autocomplete="name" placeholder="Juan Dela Cruz"><div class="field-error" id="nameError"></div></div>
               <div class="form-grid">
                 <div class="field"><label for="phone">Phone</label><input id="phone" name="phone" autocomplete="tel" placeholder="0917 000 0000"></div>
-                <div class="field"><label for="role">Account role</label><select id="role" name="role"><option value="customer">Customer</option><option value="supplier">Supplier</option><option value="delivery">Delivery personnel</option></select></div>
               </div>
             ` : ""}
             <div class="field">
@@ -275,6 +274,7 @@ async function loadSession() {
     return true;
   } catch {
     return false;
+ 
   }
 }
 
@@ -355,12 +355,23 @@ async function renderCatalog() {
     <div class="page-head"><div><h1>Fish Catalog</h1><p>Browse available seafood and add items to your cart</p></div>
       ${state.user.role === "customer" ? `<button class="btn" id="openCart">View cart (${state.cart.reduce((sum, item) => sum + item.quantity, 0)})</button>` : ""}
     </div>
+    <section class="shop-hero">
+      <div class="shop-hero-copy">
+        <span class="shop-hero-label">Fresh from the coast</span>
+        <h2>Seafood worth bringing home.</h2>
+        <p>Fresh, carefully handled selections for everyday meals and bulk orders.</p>
+        <button class="btn shop-hero-button" type="button" id="shopNowButton">Shop seafood</button>
+      </div>
+    </section>
     <div class="toolbar">
       <div class="search"><input id="productSearch" type="search" placeholder="Search fish or description"></div>
       <select class="filter-select" id="categoryFilter"><option value="all">All categories</option></select>
     </div>
     <div id="productGrid" class="product-grid"><div class="loading"><div class="spinner"></div></div></div>`;
   document.querySelector("#openCart")?.addEventListener("click", () => location.hash = "#/cart");
+  document.querySelector("#shopNowButton")?.addEventListener("click", () => {
+    document.querySelector("#productSearch")?.focus();
+  });
   try {
     const [products, categories] = await Promise.all([
       api("/api/products"),

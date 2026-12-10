@@ -1,5 +1,8 @@
 import { openDatabase, initializeSchema } from "./db/database.js";
 import { createApp } from "./app.js";
+import { getJwtSecret } from "./middleware/auth.js";
+
+getJwtSecret();
 
 const db = openDatabase();
 initializeSchema(db);
