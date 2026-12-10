@@ -38,7 +38,7 @@ function statusLabel(status) {
     confirmed: "Confirmed",
     preparing: "Preparing",
     ready: "Ready for Dispatch",
-    assigned: "Ready for Dispatch",
+    assigned: "Assigned to Delivery",
     in_transit: "Out for Delivery",
     delivered: "Delivered",
     cancelled: "Cancelled",
@@ -550,7 +550,7 @@ async function renderOrders() {
   target.innerHTML = `
     <div class="page-head"><div><h1>${state.user.role === "customer" ? "My orders" : "Orders"}</h1><p>Track order status and fulfillment progress</p></div></div>
     <div class="toolbar"><div class="search"><input id="orderSearch" type="search" placeholder="Search order number or address"></div>
-      <select class="filter-select" id="orderStatusFilter"><option value="all">All statuses</option><option value="pending">Pending</option><option value="confirmed">Confirmed</option><option value="preparing">Preparing</option><option value="ready">Ready for Dispatch</option><option value="in_transit">Out for Delivery</option><option value="delivered">Delivered</option><option value="cancelled">Cancelled</option></select>
+      <select class="filter-select" id="orderStatusFilter"><option value="all">All statuses</option><option value="pending">Pending</option><option value="confirmed">Confirmed</option><option value="preparing">Preparing</option><option value="ready">Ready for Dispatch <option value="assigned">Assigned to Delivery</option></option><option value="in_transit">Out for Delivery</option><option value="delivered">Delivered</option><option value="cancelled">Cancelled</option></select>
     </div>
     <section class="panel"><div id="ordersTable" class="table-wrap"><div class="loading"><div class="spinner"></div></div></div></section>`;
   try {
