@@ -1,99 +1,387 @@
-# Fish Supplier Order and Delivery Tracker
+# 1. FishTrack — Fish Supplier Order and Delivery Tracker
 
-FishTrack is a Node.js/Express system for managing seafood products, vendor orders, deliveries and test-mode payments for ELEC3 CS-07. Live URL: pending manual deployment.
+FishTrack (ELEC3 CS-07) is an Express and SQLite application for managing fish supplier orders, inventory, delivery, and sandbox payment workflows.
 
-## 2. Problem statement, objectives and intended users
-Text-message seafood ordering causes wrong quantities, unclear payments and difficult delivery coordination. FishTrack provides a centralized role-based workflow for administrators, suppliers, market vendors and delivery riders.
+**Live URL:** `TODO(team): live URL`
+
+## 2. Problem statement, objectives, and intended users
+
+Fish orders coordinated through scattered calls and messages are difficult to track consistently. Customers may not know whether an order is accepted, suppliers need a clear view of stock and demand, and delivery riders need assignment and status details.
+
+**Objectives**
+
+- Centralize fish products, inventory, orders, delivery status, and payment records.
+- Validate orders and stock changes on the server.
+- Give each user role access to the operations it needs.
+- Demonstrate course topics through working application code and tests.
+
+**Intended users:** administrators manage the operation; suppliers manage products and fulfill orders; customers browse and place orders; delivery riders view their assigned deliveries and update delivery progress.
 
 ## 3. Features
-- JWT authentication and role-based authorization
-- Customer, supplier, admin and delivery dashboards
-- Product, category and inventory management
-- Multi-item order creation and status transitions
-- Delivery assignment and tracking
-- Test payment requests, payment history and balances
-- Nominatim geocoding and OSRM route calculations
-- Notifications, reports and audit records
-- `/architecture` and `/compare` documentation pages
 
-Screenshots: capture after local presentation setup and place in `docs/screenshots/ai-comparison/`.
+- Customer registration and login with JWT authentication and role-based authorization.
+- Supplier, category, product, inventory, and inventory-transaction management.
+- Validated customer orders, role-scoped order lists, idempotency keys, and order status transitions.
+- Delivery assignment and delivery status tracking.
+- Xendit invoice requests and verified payment webhooks, configured for sandbox use.
+- Nominatim geocoding, OSRM route distance estimates, and Leaflet map display.
+- Database notifications for order status changes and summary/CSV reports.
+- Responsive web interface, architecture page, and AI-comparison page.
+
+Existing engineered-interface captures:
+
+![FishTrack desktop dashboard](docs/screenshots/ai-comparison/engineered-desktop.png)
+
+![FishTrack phone layout](docs/screenshots/ai-comparison/engineered-mobile.png)
+
+The before/after comparison images are listed in [the comparison page](public/compare.html); the current before images are disclosed placeholders, not authentic unreviewed AI output.
 
 ## 4. Tech stack
-- Node.js 22+ and Express 5
-- JavaScript ES Modules
-- Node.js `node:sqlite`
-- bcryptjs and jsonwebtoken
-- HTML, CSS and vanilla JavaScript
-- Helmet and CORS
-- Node.js built-in test runner
-- Nominatim, OSRM and Leaflet
 
-## 5. System architecture and diagram
-Architecture page: [docs/architecture.html](docs/architecture.html). Routes: `/architecture` and `/architecture/`.
+- Node.js 22+ (required minimum: 22.5.0), JavaScript ES Modules, Express 5.
+- `node:sqlite` (`DatabaseSync`) for the local SQLite database.
+- `bcryptjs`, `jsonwebtoken`, Helmet, and CORS.
+- Nominatim and OSRM for external geocoding and route calculations.
+- Leaflet for browser map display; OpenStreetMap tiles.
+- Xendit invoice API in sandbox/test mode.
+- Node's built-in `node:test` and `node:assert/strict`.
+- Render web service deployment configuration.
+- HTML, CSS, and browser JavaScript for the frontend.
 
-Users → HTTPS frontend → Express middleware/routes/services → SQLite; backend also calls Nominatim, OSRM and the payment provider.
+## 5. System architecture
+
+The running application serves the architecture page at [`/architecture`](http://localhost:3000/architecture); the source document is [docs/architecture.html](docs/architecture.html).
+
+```mermaid
+flowchart LR
+  Browser[Browser: HTML, CSS, public/app.js] -->|HTTP and JSON| Middleware[Express middleware]
+  Middleware --> Routers[Resource routers]
+  Routers --> Controllers[Resource controllers]
+  Controllers --> Services[Order, external, and payment services]
+  Controllers --> SQLite[(node:sqlite database)]
+  Services -->|Geocoding| Nominatim[Nominatim]
+  Services -->|Route calculation| OSRM[OSRM]
+  Services -->|Sandbox invoices| Xendit[Xendit]
+```
 
 ## 6. Course topics map
-See [docs/COURSE_TOPICS_MAP.md](docs/COURSE_TOPICS_MAP.md). Topics include variables, functions, arrays, callbacks, promises, async/await, ES Modules, npm, fs/path/crypto, HTTP/REST, middleware and Git/GitHub.
 
-## 7. RESTful API endpoint table
-See [docs/API_DOCUMENTATION.md](docs/API_DOCUMENTATION.md). Core endpoints cover auth, users, suppliers, categories, products, inventory, orders, deliveries, payments, reports and external APIs.
+| Topic | File | Function |
+|---|---|---|
+| Variables, constants, types, and operators | `src/utils/orderCalculations.js` | `calculateOrderTotals` |
+| Conditionals and loops | `src/db/seed.js` | `seed` |
+| Arrays | `src/controllers/ordersController.js` | `create` (`map`, `forEach`, `Set`) |
+| Objects | `src/controllers/paymentsController.js` | `webhook` (status map and response objects) |
+| Functions and return values | `src/services/orderService.js` | `validateOrderItems`, `transitionOrder` |
+| Arrow functions | `src/controllers/productsController.js` | Resource controller handlers |
+| Built-in array, object, and string methods | `src/controllers/reportsController.js` | `ordersCsv` (`map`, `Object.entries`, `replaceAll`, `join`) |
+| Array callbacks | `src/controllers/ordersController.js` | `create` (`map` and `forEach` callbacks) |
+| Node callback API | `src/middleware/logger.js` | `requestLogger` (`fs.appendFile` callback) |
+| Event handlers and EventEmitter | `src/events/orderEvents.js` | `orderEvents` listener for `order:statusChanged` |
+| Synchronous vs. asynchronous I/O | `src/db/database.js`, `src/services/externalService.js`, `src/controllers/reportsController.js` | `openDatabase`, `fetchJson`, `ordersCsv` |
+| Promises: `then`, `catch`, and `finally` | `src/services/externalService.js` | `fetchJson` |
+| `async`/`await` | `src/services/externalService.js` | `geocodeAddress`, `calculateRoute` |
+| `throw` and `try`/`catch`/`finally` | `src/services/orderService.js`, `src/services/externalService.js` | `validateOrderItems`, `fetchJson` |
+| Error middleware | `src/middleware/error.js` | `errorHandler` |
+| ES Modules | `src/app.js` and modules under `src/` | `import` / `export` |
+| npm and `package.json` | `package.json` | `start`, `dev`, `seed`, `test`, `test:slop` scripts |
+| Filesystem APIs | `src/middleware/logger.js`, `src/controllers/reportsController.js` | `requestLogger`, `ordersCsv` |
+| `path` module | `src/db/database.js`, `src/middleware/logger.js` | `openDatabase`, `requestLogger` |
+| `events` module | `src/events/orderEvents.js` | `orderEvents` |
+| `crypto` module | `src/middleware/auth.js`, `src/services/paymentService.js` | `getJwtSecret`, `createXenditInvoice` |
+| HTTP methods, REST, and JSON | `src/routes/` | Resource router declarations |
+| Middleware types | `src/middleware/auth.js`, `src/middleware/logger.js`, `src/middleware/error.js` | `authenticate`, `authorize`, `requestLogger`, `errorHandler` |
+| Git and GitHub | `.git/config` | Git remote and repository history (workflow metadata, not application code) |
 
-## 8. External APIs and payment integration
-- Nominatim: https://nominatim.org/ — geocoding, keyless, timeout/caching/error handling.
-- OSRM: https://project-osrm.org/ — route distance, keyless, timeout/caching/error handling.
-- Leaflet: https://leafletjs.com/ — delivery map display; CDN asset loading.
-- Xendit test/sandbox: https://www.xendit.co/ — no live transaction or card processing is claimed. Configure `XENDIT_SECRET_KEY` and `XENDIT_WEBHOOK_TOKEN`.
+`calculateOrderTotals` in `src/utils/` is the small pure synchronous helper. `node:sqlite` is used synchronously for this small local-file case study; network requests and CSV file writes use asynchronous I/O.
 
-## 9. Installation and run instructions
-```bash
-npm install
-npm run seed
+## 7. RESTful API
+
+Base URL: `/api`. Unless noted as public, API requests require `Authorization: Bearer <JWT>`. Error JSON has the shape `{"error":"...","code":"..."}`. Samples below are valid JSON examples matching the response format; field values are illustrative rather than production evidence. CSV is shown as CSV.
+
+| Method | Path | Description | Request body | Sample response | Role |
+|---|---|---|---|---|---|
+| GET | `/api/health` | Service health | — | `{"status":"ok","service":"fish-supplier-tracker"}` | Public |
+| POST | `/api/auth/register` | Register a customer | `{"name":"Kai","email":"kai@example.test","password":"Password123"}` | `{"token":"<JWT>","user":{"id":21,"name":"Kai","email":"kai@example.test","role":"customer"}}` | Public |
+| POST | `/api/auth/login` | Sign in | `{"email":"customer1@fish.test","password":"TestPass123!"}` | `{"token":"<JWT>","user":{"id":41,"name":"Customer 1","email":"customer1@fish.test","role":"customer"}}` | Public |
+| POST | `/api/auth/logout` | End client session | — | `{"message":"Logged out successfully"}` | Authenticated |
+| GET | `/api/auth/me` | Current user profile | — | `{"user":{"id":41,"name":"Customer 1","email":"customer1@fish.test","role":"customer","phone":"0919...","address":"Fictional Market Street 1, Dagupan City"}}` | Authenticated |
+| GET | `/api/users` | List users | — | `[{"id":1,"name":"Admin 1","email":"admin1@fish.test","role":"admin","phone":"0917...","address":"Fictional Admin Road 1, Pangasinan","active":1,"created_at":"2026-01-01 00:00:00"}]` | Admin |
+| POST | `/api/users` | Create a user | `{"name":"Rider","email":"rider@example.test","password":"Password123","role":"delivery"}` | `{"id":81,"name":"Rider","email":"rider@example.test","role":"delivery","phone":null,"address":null,"active":1}` | Admin |
+| PUT | `/api/users/:id` | Update a user | `{"name":"Updated Rider","active":1}` | `{"id":81,"name":"Updated Rider","email":"rider@example.test","role":"delivery","phone":null,"address":null,"active":1}` | Admin |
+| DELETE | `/api/users/:id` | Deactivate a user | — | Empty body, `204` | Admin |
+| GET | `/api/suppliers` | List suppliers | — | `[{"id":1,"user_id":21,"business_name":"Blue Current Seafood 1","address":"Fish Port 1, Dagupan City","phone":"0918...","rating":4.1,"active":1,"name":"Supplier 1","email":"supplier1@fish.test"}]` | Authenticated |
+| GET | `/api/categories` | List categories | — | `[{"id":1,"name":"Fresh Fish","description":"Freshly caught whole fish"}]` | Authenticated |
+| POST | `/api/categories` | Create a category | `{"name":"Specialty Fish","description":"Fresh catch"}` | `{"id":21,"name":"Specialty Fish","description":"Fresh catch"}` | Admin |
+| GET | `/api/products` | List active products; optional `supplierId` filter | Query: `?supplierId=1` | `[{"id":1,"supplier_id":1,"category_id":1,"name":"Bangus 1","description":"Fictional sample seafood product 1","unit":"kg","price":127,"low_stock_threshold":6,"active":1,"category_name":"Fresh Fish","quantity":33}]` | Public |
+| GET | `/api/products/:id` | Product detail | — | `{"id":1,"supplier_id":1,"category_id":1,"name":"Bangus 1","description":"Fictional sample seafood product 1","unit":"kg","price":127,"low_stock_threshold":6,"active":1,"category_name":"Fresh Fish","quantity":33}` | Public |
+| POST | `/api/products` | Create product, stock, and initial transaction | `{"supplierId":1,"categoryId":1,"name":"Fresh Catch","price":180,"quantity":4}` | `{"id":25,"supplier_id":1,"category_id":1,"name":"Fresh Catch","description":null,"unit":"kg","price":180,"low_stock_threshold":10,"active":1,"quantity":4}` | Admin/Supplier |
+| PUT | `/api/products/:id` | Update product fields | `{"price":190,"name":"Updated Catch"}` | `{"id":1,"supplier_id":1,"category_id":1,"name":"Updated Catch","description":"Fictional sample seafood product 1","unit":"kg","price":190,"low_stock_threshold":6,"active":1,"quantity":33}` | Admin/Supplier |
+| DELETE | `/api/products/:id` | Deactivate product | — | Empty body, `204` | Admin/Supplier |
+| GET | `/api/inventory` | Inventory and low-stock view | — | `[{"id":1,"name":"Bangus 1","low_stock_threshold":6,"quantity":33,"updated_at":"2026-01-01 00:00:00","low_stock":0}]` | Admin/Supplier |
+| POST | `/api/inventory/:productId/adjust` | Adjust stock | `{"quantity":5,"type":"IN","note":"Restock"}` | `{"id":1,"product_id":1,"quantity":38,"updated_at":"2026-01-01 00:00:00"}` | Admin/Supplier |
+| GET | `/api/inventory/:productId/transactions` | Stock transaction history | — | `[{"id":1,"product_id":1,"user_id":1,"type":"IN","quantity":5,"previous_quantity":33,"resulting_quantity":38,"note":"Restock","created_at":"2026-01-01 00:00:00"}]` | Admin/Supplier |
+| POST | `/api/orders` | Create an order | `{"items":[{"productId":1,"quantity":1}],"deliveryAddress":"Dagupan City","deliveryFee":60}` | `{"id":25,"customer_id":41,"supplier_id":1,"status":"pending","delivery_address":"Dagupan City","latitude":null,"longitude":null,"subtotal":127,"delivery_fee":60,"total":187,"rejection_reason":null,"created_at":"<timestamp>","updated_at":"<timestamp>"}` | Customer |
+| GET | `/api/orders` | Role-filtered orders | — | `[{"id":1,"customer_id":41,"supplier_id":1,"status":"pending","delivery_address":"Fictional Delivery Address 1, Dagupan City","latitude":null,"longitude":null,"subtotal":254,"delivery_fee":60,"total":314,"rejection_reason":null,"created_at":"<timestamp>","updated_at":"<timestamp>"}]` | Authenticated |
+| GET | `/api/orders/:id` | Order details and items | — | `{"id":1,"customer_id":41,"supplier_id":1,"status":"pending","delivery_address":"Fictional Delivery Address 1, Dagupan City","latitude":null,"longitude":null,"subtotal":254,"delivery_fee":60,"total":314,"rejection_reason":null,"created_at":"<timestamp>","updated_at":"<timestamp>","items":[{"id":1,"order_id":1,"product_id":1,"quantity":2,"unit_price":127,"subtotal":254,"name":"Bangus 1"}]}` | Authenticated; customer/supplier scoped |
+| PATCH | `/api/orders/:id/status` | Transition an order status | `{"status":"confirmed"}` | `{"id":1,"customer_id":41,"supplier_id":1,"status":"confirmed","delivery_address":"Fictional Delivery Address 1, Dagupan City","latitude":null,"longitude":null,"subtotal":254,"delivery_fee":60,"total":314,"rejection_reason":null,"created_at":"<timestamp>","updated_at":"<timestamp>"}` | Admin/Supplier/Delivery/owning Customer |
+| DELETE | `/api/orders/:id` | Delete eligible pending, rejected, or cancelled order | — | Empty body, `204` | Admin/owning Customer |
+| GET | `/api/deliveries` | List role-scoped deliveries | — | `[{"id":1,"order_id":1,"personnel_id":null,"status":"pending","distance_km":3,"estimated_minutes":16,"assigned_at":null,"delivered_at":null,"delivery_address":"Fictional Delivery Address 1, Dagupan City","order_status":"pending"}]` | Authenticated |
+| PATCH | `/api/deliveries/:orderId/assign` | Assign delivery personnel | `{"personnelId":61}` | `{"id":1,"order_id":1,"personnel_id":61,"status":"assigned","distance_km":3,"estimated_minutes":16,"assigned_at":"<timestamp>","delivered_at":null}` | Admin/Supplier |
+| PATCH | `/api/deliveries/:orderId/status` | Update delivery progress | `{"status":"in_transit"}` | `{"id":1,"order_id":1,"personnel_id":61,"status":"in_transit","distance_km":3,"estimated_minutes":16,"assigned_at":"<timestamp>","delivered_at":null,"order_status":"assigned"}` | Admin/assigned Delivery |
+| GET | `/api/payments/online/status` | Xendit configuration status | — | `{"provider":"Xendit","integrationStatus":"not_configured","mode":"sandbox","configured":false,"webhookConfigured":false}` | Admin |
+| GET | `/api/payments/online` | Paginate payment records | Query: `?page=1&limit=10` | `{"records":[{"id":1,"order_id":1,"provider":"xendit","provider_reference":"SIM-TEST-000001","amount":568,"currency":"PHP","status":"pending","checkout_url":null,"created_at":"2026-01-01 00:00:00","updated_at":"2026-01-01 00:00:00"}],"pagination":{"page":1,"limit":10,"total":24,"totalPages":3}}` | Admin |
+| GET | `/api/payments` | List payment records | — | `[{"id":1,"order_id":1,"provider":"xendit","provider_reference":"SIM-TEST-000001","amount":568,"currency":"PHP","status":"pending","checkout_url":null,"created_at":"2026-01-01 00:00:00","updated_at":"2026-01-01 00:00:00"}]` | Admin |
+| POST | `/api/payments/:orderId/request` | Create or return the order's Xendit invoice | — | `{"reference":"FISH-1-abc123","providerReference":"FISH-1-abc123","amount":568,"currency":"PHP","status":"pending","checkoutUrl":"https://checkout.example.test/invoice","testMode":false}` | Admin/owning Customer |
+| POST | `/api/payments/webhook` | Verify and process provider payment status | `{"reference":"SIM-TEST-000001","status":"paid","amount":568}`; header `x-callback-token` | `{"received":true,"reference":"SIM-TEST-000001","status":"paid"}` | Provider token |
+| GET | `/api/reports/summary` | Summary counts and delivered revenue | — | `{"productCount":24,"orderCount":24,"deliveredRevenue":5000,"lowStockCount":0}` | Admin/Supplier |
+| GET | `/api/reports/orders.csv` | Download and save a role-scoped order CSV | — | `id,customer_id,supplier_id,status,delivery_address,subtotal,delivery_fee,total,created_at` | Admin/Supplier |
+| GET | `/api/external/geocode` | Geocode an address | Query: `?address=Dagupan%20City` | `{"latitude":16.043,"longitude":120.3333,"displayName":"Dagupan City, Pangasinan"}` | Authenticated |
+| POST | `/api/external/route` | Calculate route distance and time | `{"from":{"latitude":16.04,"longitude":120.33},"to":{"latitude":16.05,"longitude":120.34}}` | `{"distanceKm":3.2,"estimatedMinutes":12}` | Authenticated |
+
+## 8. External APIs and payment proof
+
+| Service | Link | Purpose | API key needed |
+|---|---|---|---|
+| Nominatim | [nominatim.org](https://nominatim.org/) | Address lookup to coordinates | No key configured |
+| OSRM | [project-osrm.org](https://project-osrm.org/) | Route distance and estimated duration | No key configured |
+| Leaflet | [leafletjs.com](https://leafletjs.com/) | Display delivery location and map tiles in the browser | No key for the Leaflet library; tile service terms apply |
+| Xendit | [xendit.co](https://www.xendit.co/) | Create invoices and process test-mode payment callbacks | Xendit secret key and webhook token required |
+
+Set `XENDIT_MODE=sandbox` and use test credentials only. An invoice request calls Xendit's invoice API; payment status is updated by the webhook after its callback token is checked. Do not use real card or secret values in screenshots. The app does not claim that a real checkout was completed until the team supplies evidence.
+
+### Payment proof
+
+- Pay button: `TODO(team): add screenshot of the pay button`
+- Xendit test checkout: `TODO(team): add screenshot of the Xendit test checkout`
+- Paid record with reference number: `TODO(team): add screenshot of the paid record and reference`
+- API response: `TODO(team): add redacted screenshot or response capture`
+
+## 9. Installation and run
+
+```sh
+git clone https://github.com/Geo-1818/ELEC3-CST.git
+cd ELEC3-CST
 npm start
 npm run dev
+npm run seed
 npm test
+npm run test:slop
 ```
-Run `npm install` once after cloning the project. `npm start` runs `src/server.js` and opens `http://localhost:<PORT>` in the default browser during local interactive runs. `npm run dev` uses Node watch mode and `.env`.
+
+`npm start` runs the `prestart` dependency installation and then starts the server. `npm run dev` uses Node watch mode and reads `.env`; create it locally from `.env.example`. The server also creates tables and seeds demonstration data automatically when the database contains no users. `npm run seed` is idempotent unless `SEED_RESET=1` is deliberately set.
 
 ## 10. Environment variables
-Copy `.env.example` to `.env` and set:
-- `PORT`
-- `JWT_SECRET`
-- `JWT_EXPIRES_IN`
-- `DATABASE_PATH`
-- `XENDIT_SECRET_KEY`
-- `XENDIT_WEBHOOK_TOKEN`
-- `XENDIT_MODE=sandbox`
-- `APP_BASE_URL`
-- `SEED_RESET` only when intentionally replacing demo seed data
+
+This table matches [.env.example](.env.example). Keep `.env` local; never commit secrets.
+
+| Variable | Example/default in `.env.example` | Purpose |
+|---|---|---|
+| `PORT` | `3000` | HTTP port; the server uses the host-provided `PORT` when deployed. |
+| `JWT_SECRET` | *(blank)* | Secret used to sign and verify JWTs; required in production. |
+| `JWT_EXPIRES_IN` | `8h` | JWT lifetime. |
+| `DATABASE_PATH` | `./data/fish-tracker.db` | SQLite database file path. |
+| `XENDIT_SECRET_KEY` | *(blank)* | Xendit API secret; keep private. |
+| `XENDIT_WEBHOOK_TOKEN` | *(blank)* | Token used to verify payment callbacks; keep private. |
+| `XENDIT_MODE` | `sandbox` | Payment provider mode. |
+| `APP_BASE_URL` | `http://localhost:3000` | Base URL used for invoice redirects. |
+| `SEED_RESET` | *(blank)* | Set to `1` only when intentionally replacing seed data. |
 
 ## 11. Database setup and sample data
-Run `npm run seed`; use `SEED_RESET=1 npm run seed` only to explicitly replace demo records. The database is SQLite and persists only on a persistent host volume.
 
-Verified counts are in [docs/DATABASE_VERIFICATION.md](docs/DATABASE_VERIFICATION.md). Roles and all main tables contain at least 20 records.
+`npm run seed` initializes the schema and sample data. The seed is idempotent when users already exist; `SEED_RESET=1 npm run seed` replaces the seeded data and should only be used after backing up any needed database.
 
-Test accounts use password `TestPass123!`:
-- `admin1@fish.test`
-- `supplier1@fish.test`
-- `customer1@fish.test`
-- `delivery1@fish.test`
+### Entity relationships
+
+```mermaid
+erDiagram
+  USERS {
+    INTEGER id PK
+    TEXT name
+    TEXT email
+    TEXT password_hash
+    TEXT role
+    INTEGER active
+  }
+  SUPPLIERS {
+    INTEGER id PK
+    INTEGER user_id FK
+    TEXT business_name
+    TEXT address
+  }
+  CATEGORIES {
+    INTEGER id PK
+    TEXT name
+    TEXT description
+  }
+  PRODUCTS {
+    INTEGER id PK
+    INTEGER supplier_id FK
+    INTEGER category_id FK
+    TEXT name
+    REAL price
+  }
+  INVENTORY {
+    INTEGER id PK
+    INTEGER product_id FK
+    INTEGER quantity
+  }
+  INVENTORY_TRANSACTIONS {
+    INTEGER id PK
+    INTEGER product_id FK
+    INTEGER user_id FK
+    TEXT type
+    INTEGER quantity
+  }
+  ORDERS {
+    INTEGER id PK
+    INTEGER customer_id FK
+    INTEGER supplier_id FK
+    TEXT status
+    REAL total
+  }
+  ORDER_ITEMS {
+    INTEGER id PK
+    INTEGER order_id FK
+    INTEGER product_id FK
+    INTEGER quantity
+    REAL subtotal
+  }
+  DELIVERIES {
+    INTEGER id PK
+    INTEGER order_id FK
+    INTEGER personnel_id FK
+    TEXT status
+  }
+  PAYMENTS {
+    INTEGER id PK
+    INTEGER order_id FK
+    TEXT provider_reference
+    REAL amount
+    TEXT status
+  }
+  NOTIFICATIONS {
+    INTEGER id PK
+    INTEGER user_id FK
+    TEXT title
+    TEXT message
+  }
+  AUDIT_LOGS {
+    INTEGER id PK
+    INTEGER user_id FK
+    TEXT action
+    TEXT entity_type
+  }
+  IDEMPOTENCY_REQUESTS {
+    TEXT scope_key PK
+    INTEGER order_id FK
+  }
+  USERS ||--o| SUPPLIERS : owns
+  USERS ||--o{ ORDERS : places
+  SUPPLIERS ||--o{ ORDERS : fulfills
+  SUPPLIERS ||--o{ PRODUCTS : lists
+  CATEGORIES ||--o{ PRODUCTS : groups
+  PRODUCTS ||--|| INVENTORY : has
+  PRODUCTS ||--o{ INVENTORY_TRANSACTIONS : records
+  USERS ||--o{ INVENTORY_TRANSACTIONS : performs
+  ORDERS ||--|{ ORDER_ITEMS : contains
+  PRODUCTS ||--o{ ORDER_ITEMS : ordered
+  ORDERS ||--o| DELIVERIES : has
+  USERS ||--o{ DELIVERIES : assigned
+  ORDERS ||--o| PAYMENTS : has
+  USERS ||--o{ NOTIFICATIONS : receives
+  USERS ||--o{ AUDIT_LOGS : performs
+  ORDERS ||--o| IDEMPOTENCY_REQUESTS : identifies
+```
+
+### Seed account counts
+
+| User role | Count |
+|---|---:|
+| Administrators | 20 |
+| Suppliers | 20 |
+| Customers | 20 |
+| Delivery riders | 20 |
+| **Total users** | **80** |
+
+### Verified table counts
+
+Counts are from [docs/DATABASE_VERIFICATION.md](docs/DATABASE_VERIFICATION.md), after the documented reset seed.
+
+| Table | Count |
+|---|---:|
+| Suppliers | 20 |
+| Categories | 20 |
+| Products | 24 |
+| Inventory | 24 |
+| Inventory transactions | 24 |
+| Orders | 24 |
+| Order items | 24 |
+| Deliveries | 24 |
+| Payments | 24 |
+| Notifications | 24 |
+| Audit logs | 24 |
+
+### Test login accounts
+
+All four seeded accounts use `TestPass123!`.
+
+| Role | Email |
+|---|---|
+| Admin | `admin1@fish.test` |
+| Supplier | `supplier1@fish.test` |
+| Customer | `customer1@fish.test` |
+| Delivery rider | `delivery1@fish.test` |
 
 ## 12. Testing
-Run `npm test`. Actual result: 23 passed and 0 failed. Details: [docs/TESTING.md](docs/TESTING.md), [docs/test-results.txt](docs/test-results.txt).
+
+Run `npm test` (Node's built-in test runner). The latest verified run has **47 passed, 0 failed**; the captured console output is in [docs/test-results.txt](docs/test-results.txt).
+
+Coverage includes order validation and totals, allowed/invalid transitions, resolved and rejected external-service Promises, route caching and invalid coordinates, API success/400/404 paths, CSV response and persisted file, order event notifications, payment webhook verification, and a mocked Xendit invoice call. Tests use Node's `node:test` and `node:assert/strict`; external calls are mocked.
+
+Test result capture: `TODO(team): add screenshot of the final npm test output`
 
 ## 13. Deployment
-Recommended platform: Render or another Node-compatible host. Start command: `npm start`; set environment variables; attach a persistent disk or use a hosted persistent SQLite-compatible database. Render free-tier and storage persistence must be confirmed manually. No live URL or deployment status is claimed.
 
-## 14. AI Slop vs engineered comparison
-The historical unreviewed AI output was unavailable, so [ai-slop/](ai-slop/) contains a transparent reconstructed baseline. `/compare` presents the ten required comparison categories. It is not the production UI or a deployable baseline.
+The repository includes [render.yaml](render.yaml) for a Render Node web service.
+
+1. Connect the GitHub repository to Render and create a Blueprint/web service.
+2. Confirm Node 22 is selected and use the configured build command `npm install` and start command `npm start`.
+3. Configure the generated `JWT_SECRET`; set `APP_BASE_URL` to the deployed service URL.
+4. Add `XENDIT_SECRET_KEY` and `XENDIT_WEBHOOK_TOKEN` as private values only when sandbox payment tests are needed.
+5. Keep `XENDIT_MODE=sandbox`; never use production payment credentials for the case study.
+
+The server reads `process.env.PORT`, binds to `0.0.0.0`, opens a browser only for an interactive non-production local run, and automatically seeds when the database has no users. A Render free web service can sleep after 15 minutes without inbound traffic. It has no permanent disk by default: its local SQLite file is not durable across redeploys, so the database resets and the app auto-seeds on an empty database. A live deployment URL still requires the team to deploy and verify it.
+
+## 14. AI Slop vs. engineered
+
+The historical unreviewed AI output is not available in the repository. The current `ai-slop/index.html` is a disclosed reconstructed placeholder, not authentic generated output; do not present its screenshots as the required original. See [ai-slop/README.md](ai-slop/README.md) and [public/compare.html](public/compare.html). Replace the before screenshots only after the team creates and records the real unreviewed version.
+
+| Category | Before placeholder | Engineered FishTrack |
+|---|---|---|
+| Code structure | Reconstructed single-page mock; not authentic output | Express routers, controllers, services, and SQLite modules |
+| Readability | Limited labels and no modular intent | Named modules, role-aware UI, and consistent components |
+| Validation | Server validation not provided | Server and browser validation |
+| Error handling | Failure behavior not provided | Consistent JSON errors and visible UI messages |
+| Security | Authentication behavior not provided | bcrypt, JWT, role middleware, and webhook verification |
+| Accessibility | Not evaluated | Semantic labels, live status, and keyboard-visible controls |
+| Responsiveness | Not evaluated | Responsive shell and mobile navigation |
+| Performance | Not evaluated | Prepared SQL and external API caches |
+| Tests | Not provided | Node built-in tests for business, API, and external behavior |
+| Documentation | Not provided | API, architecture, database, testing, and course-topic documentation |
+
+`npm run test:slop` currently reports **5/10 checks passed**: the engineered version passes all 5 checks; the slop version has 5 failures because the authentic `ai-slop/implementation.mjs` has not been supplied. This is an honest incomplete comparison, not a result attributed to unprovided AI output. Real generated-code performance remains `TODO(team): generate and save the authentic unreviewed implementation`.
 
 ## 15. AI usage disclosure
-GitHub Copilot/Copilot SDK was used to inspect, implement, test and document this existing project. Generated changes were reviewed and verified locally. No external AI service or live payment service is falsely represented as verified.
+
+GitHub Copilot (Copilot SDK in VS Code) assisted with code changes and documentation drafting; the project tests were run locally with Node.js. The AI-generated comparison baseline must be produced separately by the team and recorded in `ai-slop/README.md`.
+
+`TODO(team): confirm the AI tools used by all contributors and what each was used for`
 
 ## 16. Contributors
-| Name | GitHub username | Contribution |
-|---|---|---|
-| Ian Geofrey Patricio Sangalang | Placeholder — confirm username | Group leader / backend architecture, database, authentication, API, security |
-| Heart Cabreza Laroya | Placeholder — confirm username | Frontend, dashboards, responsive interface |
-| Estifanie Gallego Fernando | Placeholder — confirm username | QA, testing, validation and documentation evidence |
 
+| Name | GitHub username | Role |
+|---|---|---|
+| Ian Geofrey Patricio Sangalang | `TODO(team): confirm GitHub username` | Group lead; backend architecture, database, authentication, API, and security |
+| Heart Cabreza Laroya | `TODO(team): confirm GitHub username` | Frontend and responsive application interface |
+| Estifanie Gallego Fernando | `TODO(team): confirm GitHub username` | QA, testing, validation, and documentation evidence |
