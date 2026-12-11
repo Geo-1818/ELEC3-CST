@@ -85,6 +85,12 @@ const seed = () => runTransaction(db, () => {
   const customerIds = db.prepare("SELECT id FROM users WHERE role='customer'").all().map((row) => row.id);
   const insertOrder = db.prepare("INSERT INTO orders (customer_id,supplier_id,status,delivery_address,subtotal,delivery_fee,total) VALUES (?,?,?,?,?,?,?)");
   const insertItem = db.prepare("INSERT INTO order_items (order_id,product_id,quantity,unit_price,subtotal) VALUES (?,?,?,?,?)");
+  const insertFulfillment = db.prepare("INSERT INTO order_supplier_fulfillments (order_id,supplier_id,assigned_supplier_id,status) VALUES (?,?,?,?)");
+  const insertFulfillmentHistory = db.prepare(`
+    INSERT INTO order_supplier_fulfillment_history
+      (order_id,supplier_id,previous_status,new_status,updated_by_role,remarks)
+    VALUES (?,?,NULL,?,'system','Seed order fulfillment')
+  `);
   const insertDelivery = db.prepare("INSERT INTO deliveries (order_id,personnel_id,status,distance_km,estimated_minutes) VALUES (?,?,?,?,?)");
   const insertPayment = db.prepare("INSERT INTO payments (order_id,provider,provider_reference,amount,currency,status) VALUES (?,?,?,?,?,?)");
   const deliveryIds = db.prepare("SELECT id FROM users WHERE role='delivery'").all().map((row) => row.id);
@@ -98,6 +104,9 @@ const seed = () => runTransaction(db, () => {
     const order = insertOrder.run(customerIds[(i - 1) % customerIds.length], product.supplier_id, i % 5 === 0 ? "delivered" : "pending", `Fictional Delivery Address ${i}, Dagupan City`, subtotal, fee, subtotal + fee);
     const orderId = Number(order.lastInsertRowid);
     insertItem.run(orderId, product.id, quantity, product.price, subtotal);
+    const fulfillmentStatus = i % 5 === 0 ? "ready" : "pending";
+    insertFulfillment.run(orderId, product.supplier_id, product.supplier_id, fulfillmentStatus);
+    insertFulfillmentHistory.run(orderId, product.supplier_id, fulfillmentStatus);
     insertDelivery.run(orderId, i % 5 === 0 ? deliveryIds[(i - 1) % deliveryIds.length] : null, i % 5 === 0 ? "delivered" : "pending", 2 + (i % 8), 15 + i);
     insertPayment.run(orderId, "xendit", `SIM-TEST-${String(i).padStart(6, "0")}`, subtotal + fee, "PHP", i % 5 === 0 ? "paid" : "pending");
   }

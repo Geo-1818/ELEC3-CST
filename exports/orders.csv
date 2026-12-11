@@ -1,0 +1,3 @@
+"id","customer_id","supplier_id","status","delivery_address","subtotal","delivery_fee","total","created_at"
+"1","1","1","pending","Test Address","300","50","350","2026-12-10 09:00:49"
+"2","1","1","pending","Unique API Test Address","150","0","150","2026-12-10 09:00:50"

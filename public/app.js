@@ -1,6 +1,6 @@
 const app = document.querySelector("#app");
 const toastRegion = document.querySelector("#toastRegion");
-const deliveryProgressStatuses = ["pending", "confirmed", "preparing", "ready", "assigned", "in_transit", "delivered"];
+const deliveryProgressStatuses = ["pending", "confirmed", "preparing", "ready", "assigned", "in_transit", "awaiting_receipt_confirmation", "delivered"];
 const orderFilterStatuses = [...deliveryProgressStatuses, "cancelled", "rejected", "failed"];
 
 const state = {
@@ -11,7 +11,8 @@ const state = {
   products: [],
   category: "all",
   search: "",
-  stopStockRefresh: null
+  stopStockRefresh: null,
+  workflowRefresh: null
 };
 
 const icons = {
@@ -45,21 +46,29 @@ function statusLabel(status) {
     assigned: "Assigned to Delivery",
     picked_up: "Picked Up",
     in_transit: "Out for Delivery",
+    awaiting_receipt_confirmation: "Awaiting Receipt Confirmation",
     delivered: "Delivered",
     cancelled: "Cancelled",
     rejected: "Rejected",
-    failed: "Delivery Failed",
     paid: "Paid",
-    failed: "Failed"
+    failed: "Failed",
+    expired: "Expired",
+    refunded: "Refunded",
+    approved: "Approved"
   };
   return labels[status] || String(status || "Unknown").replaceAll("_", " ");
 }
 
 function effectiveOrderStatus(order) {
+  if (order.supplier_fulfillment_status
+    && !["assigned", "in_transit", "awaiting_receipt_confirmation", "delivered", "cancelled", "rejected"].includes(order.status)) {
+    return order.supplier_fulfillment_status;
+  }
   const deliveryStatus = order.delivery_status || order.delivery?.status;
   if (["cancelled", "rejected"].includes(order.status)) return order.status;
   if (deliveryStatus === "failed") return "failed";
   if (order.status === "delivered" || deliveryStatus === "delivered") return "delivered";
+  if (order.status === "awaiting_receipt_confirmation") return order.status;
   if (deliveryStatus === "in_transit" || order.status === "in_transit") return "in_transit";
   if (deliveryStatus === "picked_up") return "in_transit";
   if (deliveryStatus === "assigned" || order.status === "assigned") return "assigned";
@@ -85,6 +94,14 @@ function paymentChannelLabel(channel) {
   return labels[channel] || "";
 }
 
+function formatPaymentMethod(payment) {
+  const provider = payment?.method || payment?.provider || payment?.payment_provider || payment?.payment_method;
+  if (provider === "cash_on_delivery") return "Cash on delivery";
+  if (!provider) return "Not recorded";
+  const channel = paymentChannelLabel(payment.channel || payment.payment_channel);
+  return `Online payment${channel ? ` (${channel})` : ""}`;
+}
+
 function toast(message, type = "success") {
   const node = document.createElement("div");
   node.className = `toast ${type === "error" ? "error" : ""}`;
@@ -96,6 +113,11 @@ function toast(message, type = "success") {
 function stopStockRefresh() {
   state.stopStockRefresh?.();
   state.stopStockRefresh = null;
+}
+
+function stopWorkflowRefresh() {
+  if (state.workflowRefresh) clearInterval(state.workflowRefresh);
+  state.workflowRefresh = null;
 }
 
 function startSupplierStockRefresh(refresh) {
@@ -144,6 +166,139 @@ async function api(path, options = {}) {
     throw new Error(data?.error || `Request failed (${response.status})`);
   }
   return data;
+}
+
+async function refreshNotifications() {
+  const count = document.querySelector("#notificationCount");
+  if (!count || !state.token) return;
+  try {
+    const data = await api("/api/notifications");
+    count.textContent = String(data.unreadCount);
+    count.hidden = data.unreadCount === 0;
+  } catch (error) {
+    console.warn("Could not refresh notification count", error);
+    count.hidden = true;
+  }
+}
+
+async function refreshWorkflowView() {
+  if (document.querySelector(".modal-backdrop")) return;
+  try {
+    const route = routeName();
+    if (route === "orders" && document.querySelector("#ordersTable")) {
+      const search = document.querySelector("#orderSearch")?.value || "";
+      const status = document.querySelector("#orderStatusFilter")?.value || "all";
+      window.currentOrders = await api("/api/orders");
+      renderOrderTable();
+      const searchInput = document.querySelector("#orderSearch");
+      const statusFilter = document.querySelector("#orderStatusFilter");
+      if (searchInput) searchInput.value = search;
+      if (statusFilter) statusFilter.value = status;
+      renderOrderTable();
+      if (state.user.role === "admin") await refreshAdminOrderQueues();
+    } else if (route === "deliveries" && document.querySelector("#deliveryTable")) {
+      window.currentDeliveries = await api("/api/deliveries");
+      renderDeliveryTable();
+    } else if (route === "dashboard" && document.querySelector("#recentOrders")) {
+      const orders = await api("/api/orders");
+      document.querySelector("#recentOrders").innerHTML = orderTable(orders.slice(0, 8));
+      const metrics = document.querySelector("#dashboardMetrics");
+      if (state.user.role === "customer" && metrics) {
+        const active = orders.filter((order) => !["delivered", "cancelled", "rejected"].includes(order.status)).length;
+        const delivered = orders.filter((order) => order.status === "delivered").length;
+        const total = orders.reduce((sum, order) => sum + Number(order.total || 0), 0);
+        metrics.innerHTML = metricCard("▤", orders.length, "Total orders") + metricCard("◈", active, "Active orders") + metricCard("✓", delivered, "Completed") + metricCard("₱", peso(total), "Order value");
+      } else if (state.user.role === "delivery" && metrics) {
+        const deliveries = await api("/api/deliveries");
+        const active = orders.filter((order) => !["delivered", "cancelled", "rejected"].includes(order.status)).length;
+        const awaiting = orders.filter((order) => order.status === "awaiting_receipt_confirmation").length;
+        metrics.innerHTML = metricCard("◈", active, "Assigned active orders") + metricCard("▤", deliveries.length, "Assigned deliveries") + metricCard("✓", orders.length - active, "Completed") + metricCard("!", awaiting, "Awaiting receipt confirmation");
+      } else if (metrics) {
+        const [summary, inventory, users, payments] = await Promise.all([
+          api("/api/reports/summary"),
+          api("/api/inventory"),
+          state.user.role === "admin" ? api("/api/users") : Promise.resolve([]),
+          state.user.role === "admin" ? api("/api/payments") : Promise.resolve([])
+        ]);
+        const low = inventory.filter((item) => Number(item.low_stock)).length;
+        metrics.innerHTML = metricCard("▦", summary.productCount, "Products")
+          + metricCard("▤", summary.orderCount, "Total orders")
+          + metricCard("◈", low, "Low-stock items")
+          + metricCard("₱", peso(summary.deliveredRevenue), "Delivered revenue");
+        if (state.user.role === "admin" && users.length) {
+          metrics.insertAdjacentHTML("beforeend", metricCard("◎", users.length, "Users")
+            + metricCard("◇", users.filter((user) => user.role === "supplier").length, "Suppliers")
+            + metricCard("◉", users.filter((user) => user.role === "customer").length, "Customers"));
+        }
+        if (state.user.role === "admin") renderPaymentMonitoring(payments);
+      }
+    }
+    await refreshNotifications();
+  } catch (error) {
+    console.warn("Live workflow refresh failed", error);
+  }
+}
+
+async function openNotificationsModal() {
+  const modal = document.createElement("div");
+  modal.className = "modal-backdrop";
+  modal.innerHTML = `
+    <section class="modal" role="dialog" aria-modal="true" aria-label="Notifications">
+      <div class="modal-head"><h2>Notifications</h2><button class="text-button" data-close-notifications type="button">Close</button></div>
+      <div class="modal-body" id="notificationList"><div class="loading"><div class="spinner"></div></div></div>
+    </section>`;
+  document.body.appendChild(modal);
+  const close = () => modal.remove();
+  modal.querySelector("[data-close-notifications]").addEventListener("click", close);
+  modal.addEventListener("click", (event) => { if (event.target === modal) close(); });
+  const list = modal.querySelector("#notificationList");
+  try {
+    const data = await api("/api/notifications");
+    if (!data.notifications.length) {
+      list.innerHTML = `<div class="empty">You have no notifications.</div>`;
+      return;
+    }
+    list.innerHTML = `<div class="notification-list">${data.notifications.map((item) => `
+      <article class="notification-item ${item.read ? "" : "unread"}">
+        <div><strong>${escapeHtml(item.title)}</strong><p>${escapeHtml(item.message)}</p><small>${escapeHtml(item.created_at)}</small></div>
+        ${item.entity_type === "order" && item.entity_id
+          ? `<button class="btn btn-secondary btn-small" data-open-order-notification="${item.id}" data-notification-order="${item.entity_id}" data-notification-read="${item.read}" type="button">Open Order #${item.entity_id}</button>`
+          : item.read ? "" : `<button class="btn btn-secondary btn-small" data-read-notification="${item.id}" type="button">Mark read</button>`}
+      </article>`).join("")}</div>`;
+    list.querySelectorAll("[data-open-order-notification]").forEach((button) => {
+      button.addEventListener("click", async () => {
+        button.disabled = true;
+        try {
+          if (button.dataset.notificationRead === "0") {
+            await api(`/api/notifications/${button.dataset.openOrderNotification}/read`, { method: "PATCH" });
+          }
+          const orderId = Number(button.dataset.notificationOrder);
+          close();
+          await refreshNotifications();
+          openOrderDetails(orderId);
+        } catch (error) {
+          toast(error.message, "error");
+          button.disabled = false;
+        }
+      });
+    });
+    list.querySelectorAll("[data-read-notification]").forEach((button) => {
+      button.addEventListener("click", async () => {
+        button.disabled = true;
+        try {
+          await api(`/api/notifications/${button.dataset.readNotification}/read`, { method: "PATCH" });
+          close();
+          await refreshNotifications();
+          openNotificationsModal();
+        } catch (error) {
+          toast(error.message, "error");
+          button.disabled = false;
+        }
+      });
+    });
+  } catch (error) {
+    list.innerHTML = `<div class="form-alert">${escapeHtml(error.message)}</div>`;
+  }
 }
 
 function setLoading(target, message = "Loading...") {
@@ -301,6 +456,7 @@ function routeName() {
 }
 
 function renderShell(title) {
+  stopWorkflowRefresh();
   const route = routeName();
   app.innerHTML = `
     <div class="app-shell">
@@ -324,14 +480,17 @@ function renderShell(title) {
         <header class="topbar">
           <button class="mobile-menu" id="menuButton" type="button" aria-label="Open navigation">☰</button>
           <div class="topbar-title">FishTrack Operations</div>
-          <div class="topbar-actions"><span class="status">${escapeHtml(state.user.role)}</span></div>
+          <div class="topbar-actions"><button class="notification-button" id="notificationsButton" type="button">Notifications <span id="notificationCount" class="notification-count" hidden>0</span></button><span class="status">${escapeHtml(state.user.role)}</span></div>
         </header>
         <main class="content" id="pageContent"></main>
       </div>
     </div>`;
   document.querySelector("#menuButton").addEventListener("click", () => document.querySelector("#sidebar").classList.toggle("open"));
   document.querySelector("#logoutButton").addEventListener("click", logout);
+  document.querySelector("#notificationsButton").addEventListener("click", openNotificationsModal);
   document.querySelectorAll(".nav-item").forEach((link) => link.addEventListener("click", () => document.querySelector("#sidebar").classList.remove("open")));
+  refreshNotifications();
+  state.workflowRefresh = setInterval(refreshWorkflowView, 10000);
   return document.querySelector("#pageContent");
 }
 
@@ -370,6 +529,13 @@ async function renderDashboard() {
       <section class="panel"><div class="panel-head"><h2>Recent orders</h2></div><div id="recentOrders" class="table-wrap"></div></section>
       <section class="panel"><div class="panel-head"><h2>Low-stock alerts</h2></div><div id="lowStock"></div></section>
     </div>`;
+  if (state.user.role === "admin") {
+    target.insertAdjacentHTML("beforeend", `
+      <section class="panel payment-monitoring">
+        <div class="panel-head"><h2>Payment monitoring</h2></div>
+        <div id="paymentMonitoring" class="table-wrap"><div class="loading"><div class="spinner"></div></div></div>
+      </section>`);
+  }
   const metrics = document.querySelector("#dashboardMetrics");
   const recent = document.querySelector("#recentOrders");
   setLoading(metrics, "Loading overview...");
@@ -388,12 +554,23 @@ async function renderDashboard() {
           <div style="display:flex;justify-content:space-between;gap:10px;padding:8px 0;border-bottom:1px solid var(--line)">
             <strong>${escapeHtml(product.name)}</strong><span class="stock ${Number(product.quantity) <= Number(product.low_stock_threshold || 10) ? "low" : ""}">${product.quantity} ${escapeHtml(product.unit || "kg")}</span>
           </div>`).join("")}</div>`;
+    } else if (state.user.role === "delivery") {
+      const [orders, deliveries] = await Promise.all([api("/api/orders"), api("/api/deliveries")]);
+      const active = orders.filter((order) => !["delivered", "cancelled", "rejected"].includes(order.status)).length;
+      const awaiting = orders.filter((order) => order.status === "awaiting_receipt_confirmation").length;
+      metrics.innerHTML = metricCard("◈", active, "Assigned active orders")
+        + metricCard("▤", deliveries.length, "Assigned deliveries")
+        + metricCard("✓", orders.length - active, "Completed")
+        + metricCard("!", awaiting, "Awaiting receipt confirmation");
+      recent.innerHTML = orderTable(orders.slice(0, 8));
+      document.querySelector("#lowStock").innerHTML = `<div class="empty">Your assigned orders and delivery actions are in Orders and Deliveries.</div>`;
     } else {
-      const [summary, orders, inventory, users] = await Promise.all([
+      const [summary, orders, inventory, users, payments] = await Promise.all([
         api("/api/reports/summary"),
         api("/api/orders"),
         api("/api/inventory"),
-        state.user.role === "admin" ? api("/api/users") : Promise.resolve([])
+        state.user.role === "admin" ? api("/api/users") : Promise.resolve([]),
+        state.user.role === "admin" ? api("/api/payments") : Promise.resolve([])
       ]);
       const low = inventory.filter((item) => Number(item.low_stock)).length;
       metrics.innerHTML = metricCard("▦", summary.productCount, "Products")
@@ -413,17 +590,47 @@ async function renderDashboard() {
         const suppliers = users.filter((user) => user.role === "supplier").length;
         metrics.insertAdjacentHTML("beforeend", metricCard("◎", users.length, "Users") + metricCard("◇", suppliers, "Suppliers") + metricCard("◉", customers, "Customers"));
       }
+      if (state.user.role === "admin") renderPaymentMonitoring(payments);
     }
   } catch (error) {
     metrics.innerHTML = `<div class="form-alert">${escapeHtml(error.message)}</div>`;
   }
 }
 
+function renderPaymentMonitoring(payments) {
+  const container = document.querySelector("#paymentMonitoring");
+  if (!container) return;
+  if (!payments.length) {
+    container.innerHTML = `<div class="empty">No payment records found.</div>`;
+    return;
+  }
+  container.innerHTML = `<table><thead><tr><th>Order</th><th>Customer</th><th>Payment method</th><th>Payment status</th><th>Total</th><th>Reference</th><th>Payment date</th><th>Transaction details</th><th></th></tr></thead><tbody>
+    ${payments.map((payment) => `<tr>
+      <td><strong>#${payment.order_id}</strong></td>
+      <td>${escapeHtml(payment.customer_name)}</td>
+      <td>${escapeHtml(formatPaymentMethod(payment))}</td>
+      <td><span class="status ${escapeHtml(payment.payment_status)}">${statusLabel(payment.payment_status)}</span></td>
+      <td>${peso(payment.amount)}</td>
+      <td>${escapeHtml(payment.provider_reference || "—")}</td>
+      <td>${escapeHtml(payment.payment_date || payment.created_at)}</td>
+      <td>${escapeHtml(payment.payment_channel || payment.refund_reference || "—")}</td>
+      <td><button class="btn btn-secondary btn-small" data-payment-order-details="${payment.order_id}" type="button">Details</button></td>
+    </tr>`).join("")}
+  </tbody></table>`;
+  container.querySelectorAll("[data-payment-order-details]").forEach((button) => {
+    button.addEventListener("click", () => openOrderDetails(Number(button.dataset.paymentOrderDetails)));
+  });
+}
+
 function orderTable(orders) {
   if (!orders.length) return `<div class="empty">No orders to display</div>`;
-  return `<table><thead><tr><th>Order</th><th>Status</th><th>Delivery address</th><th>Total</th><th>Date</th></tr></thead><tbody>
-    ${orders.map((order) => `
-      <tr><td><strong>#${order.id}</strong></td><td><span class="status ${escapeHtml(order.status)}">${statusLabel(order.status)}</span></td><td>${escapeHtml(order.delivery_address || "Not provided")}</td><td>${peso(order.total)}</td><td>${escapeHtml(String(order.created_at || "").slice(0, 10))}</td></tr>`).join("")}
+  const amountLabel = state.user.role === "supplier" ? "Items subtotal" : "Total";
+  return `<table><thead><tr><th>Order</th><th>Status</th><th>Payment method</th><th>Payment status</th><th>Delivery address</th><th>${amountLabel}</th><th>Date</th></tr></thead><tbody>
+    ${orders.map((order) => {
+      const progressStatus = effectiveOrderStatus(order);
+      const amount = state.user.role === "supplier" ? order.supplier_subtotal : order.total;
+      return `<tr><td><strong>#${order.id}</strong></td><td><span class="status ${escapeHtml(progressStatus)}">${statusLabel(progressStatus)}</span></td><td>${escapeHtml(formatPaymentMethod(order))}</td><td><span class="status ${escapeHtml(order.payment_status || "pending")}">${statusLabel(order.payment_status || "pending")}</span></td><td>${escapeHtml(order.delivery_address || "Not provided")}</td><td>${peso(amount)}</td><td>${escapeHtml(String(order.created_at || "").slice(0, 10))}</td></tr>`;
+    }).join("")}
   </tbody></table>`;
 }
 
@@ -844,6 +1051,7 @@ async function renderOrders() {
   const target = renderShell("Orders");
   target.innerHTML = `
     <div class="page-head"><div><h1>${state.user.role === "customer" ? "My orders" : "Orders"}</h1><p>Track order status and fulfillment progress</p></div></div>
+    ${state.user.role === "admin" ? `<section class="panel order-queues"><div class="panel-head"><h2>Items requiring review</h2></div><div class="panel-body" id="adminOrderQueues"><div class="loading"><div class="spinner"></div></div></div></section>` : ""}
     <div class="toolbar"><div class="search"><input id="orderSearch" type="search" placeholder="Search order number or address"></div>
       <select class="filter-select" id="orderStatusFilter"><option value="all">All statuses</option>${orderFilterStatuses.map((status) => `<option value="${status}">${statusLabel(status)}</option>`).join("")}</select>
     </div>
@@ -852,10 +1060,35 @@ async function renderOrders() {
     const orders = await api("/api/orders");
     window.currentOrders = orders;
     renderOrderTable();
+    if (state.user.role === "admin") await refreshAdminOrderQueues();
     document.querySelector("#orderSearch").addEventListener("input", renderOrderTable);
     document.querySelector("#orderStatusFilter").addEventListener("change", renderOrderTable);
   } catch (error) {
     document.querySelector("#ordersTable").innerHTML = `<div class="form-alert">${escapeHtml(error.message)}</div>`;
+  }
+}
+
+async function refreshAdminOrderQueues() {
+  const container = document.querySelector("#adminOrderQueues");
+  if (!container) return;
+  try {
+    const [cancellations, payments] = await Promise.all([
+      api("/api/orders/cancellation-requests"),
+      api("/api/payments/verifications/pending")
+    ]);
+    container.innerHTML = `<div class="order-queue-grid">
+      <section><h3>Cancellation requests <span class="status pending">${cancellations.length}</span></h3>
+        ${cancellations.length ? cancellations.map((request) => `<article class="order-queue-item"><div><strong>Order #${request.order_id}</strong><small>${escapeHtml(request.customer_name)} · ${statusLabel(request.order_status)}</small><p>${escapeHtml(request.reason)}</p></div><button class="btn btn-secondary btn-small" data-review-order="${request.order_id}" type="button">Review</button></article>`).join("") : `<div class="empty">No pending cancellation requests.</div>`}
+      </section>
+      <section><h3>Payment verification <span class="status pending">${payments.length}</span></h3>
+        ${payments.length ? payments.map((request) => `<article class="order-queue-item"><div><strong>Order #${request.order_id}</strong><small>${escapeHtml(request.customer_name)} · ${peso(request.amount)} · ${statusLabel(request.payment_status)}</small></div><button class="btn btn-secondary btn-small" data-review-order="${request.order_id}" type="button">Review Payment</button></article>`).join("") : `<div class="empty">No pending payment verifications.</div>`}
+      </section>
+    </div>`;
+    container.querySelectorAll("[data-review-order]").forEach((button) => {
+      button.addEventListener("click", () => openOrderDetails(Number(button.dataset.reviewOrder)));
+    });
+  } catch (error) {
+    container.innerHTML = `<div class="form-alert">${escapeHtml(error.message)}</div>`;
   }
 }
 
@@ -872,11 +1105,16 @@ function renderOrderTable() {
     container.innerHTML = `<div class="empty">No matching orders</div>`;
     return;
   }
-  container.innerHTML = `<table><thead><tr><th>Order</th><th>Status</th><th>Address</th><th>Subtotal</th><th>Total</th><th>Date</th><th>Action</th></tr></thead><tbody>
+  const supplierView = state.user.role === "supplier";
+  const amountHeaders = supplierView ? "<th>Items subtotal</th>" : "<th>Subtotal</th><th>Total</th>";
+  container.innerHTML = `<table><thead><tr><th>Order</th><th>Status</th><th>Payment method</th><th>Payment status</th><th>Address</th>${amountHeaders}<th>Date</th><th>Action</th></tr></thead><tbody>
     ${filtered.map((order) => {
       const progressStatus = effectiveOrderStatus(order);
+      const amounts = supplierView
+        ? `<td>${peso(order.supplier_subtotal)}</td>`
+        : `<td>${peso(order.subtotal)}</td><td>${peso(order.total)}</td>`;
       return `
-      <tr><td><strong>#${order.id}</strong></td><td><span class="status ${escapeHtml(progressStatus)}">${statusLabel(progressStatus)}</span></td><td>${escapeHtml(order.delivery_address || "Not provided")}</td><td>${peso(order.subtotal)}</td><td>${peso(order.total)}</td><td>${escapeHtml(String(order.created_at || "").slice(0, 10))}</td>
+      <tr><td><strong>#${order.id}</strong></td><td><span class="status ${escapeHtml(progressStatus)}">${statusLabel(progressStatus)}</span></td><td>${escapeHtml(formatPaymentMethod(order))}</td><td><span class="status ${escapeHtml(order.payment_status || "pending")}">${statusLabel(order.payment_status || "pending")}</span></td><td>${escapeHtml(order.delivery_address || "Not provided")}</td>${amounts}<td>${escapeHtml(String(order.created_at || "").slice(0, 10))}</td>
       <td><button class="btn btn-secondary btn-small" data-order-details="${order.id}" type="button">Details</button></td></tr>`;
     }).join("")}
   </tbody></table>`;
@@ -886,29 +1124,51 @@ function renderOrderTable() {
 async function openOrderDetails(orderId) {
   try {
     const order = await api(`/api/orders/${orderId}`);
+    const activeSuppliers = state.user.role === "admin" && order.status === "pending"
+      ? await api("/api/suppliers")
+      : [];
     const progressStatus = effectiveOrderStatus(order);
     const currentIndex = deliveryProgressStatuses.indexOf(progressStatus);
     const terminalMessage = terminalProgressMessage(progressStatus);
-    const paymentMethodLabel = order.payment?.method === "cash_on_delivery"
-      ? "Cash on delivery"
-      : `Online payment${paymentChannelLabel(order.payment?.channel) ? ` (${paymentChannelLabel(order.payment.channel)})` : ""}`;
-    const activeDeliveryStatuses = ["assigned", "picked_up", "in_transit"];
-    const canConfirmDelivered = state.user.role === "delivery"
-      ? order.delivery?.personnel_id === state.user.id && order.delivery.status === "in_transit"
-      : state.user.role === "customer"
-        && order.customer_id === state.user.id
-        && activeDeliveryStatuses.includes(order.delivery?.status);
-    const deliveredButtonLabel = state.user.role === "customer" ? "Order received" : "Confirm delivered";
+    const paymentMethodText = formatPaymentMethod(order.payment);
+    const supplierFulfillmentStatus = order.supplier_fulfillment_status || order.status;
     const orderStatusAction = state.user.role === "admin" && order.status === "pending"
       ? { status: "confirmed", label: "Confirm order" }
       : state.user.role === "supplier" ? ({
       confirmed: { status: "preparing", label: "Start preparing" },
-      preparing: { status: "ready", label: "Ready for dispatch" }
-    }[order.status] || null) : null;
+      preparing: { status: "ready", label: "Mark as Ready for Dispatch" }
+    }[supplierFulfillmentStatus] || null) : null;
     const canAssignRider = state.user.role === "admin"
       && order.status === "ready"
       && order.delivery?.status === "pending"
       && !order.delivery.personnel_id;
+    const deliveryAction = state.user.role === "delivery" && order.delivery?.personnel_id === state.user.id
+      ? order.status === "assigned"
+        ? { status: "in_transit", label: "Confirm Pickup" }
+        : order.status === "in_transit"
+          ? { status: "awaiting_receipt_confirmation", label: "Request Delivery Confirmation" }
+          : null
+      : null;
+    const canConfirmReceipt = state.user.role === "customer" && order.customer_id === state.user.id
+      && order.status === "awaiting_receipt_confirmation";
+    const canSubmitProof = state.user.role === "delivery" && order.delivery?.personnel_id === state.user.id
+      && order.status === "awaiting_receipt_confirmation";
+    const canRecordCashCollection = state.user.role === "delivery" && order.delivery?.personnel_id === state.user.id
+      && order.status === "awaiting_receipt_confirmation" && order.payment?.method === "cash_on_delivery"
+      && order.payment.status === "pending";
+    const unverifiedProof = (order.proofs || []).find((proof) => !proof.verified_at);
+    const canVerifyProof = state.user.role === "admin" && order.status === "awaiting_receipt_confirmation" && unverifiedProof;
+    const canViewProof = state.user.role === "admin" && (order.proofs || []).length > 0;
+    const cancellation = order.cancellationRequest;
+    const canRequestCancellation = state.user.role === "customer" && order.customer_id === state.user.id
+      && !["delivered", "cancelled", "rejected"].includes(order.status) && !cancellation;
+    const canDecideCancellation = state.user.role === "admin" && cancellation?.status === "pending";
+    const paymentVerificationPending = (order.paymentVerifications || []).some((request) => request.status === "pending");
+    const canSubmitPaymentProof = state.user.role === "customer" && order.customer_id === state.user.id
+      && order.payment && order.payment.method !== "cash_on_delivery"
+      && !["paid", "refunded"].includes(order.payment.status) && !paymentVerificationPending;
+    const canDecidePayment = state.user.role === "admin" && paymentVerificationPending;
+    const canRecordRefund = state.user.role === "admin" && order.payment?.status === "paid";
     const itemCount = (order.items || []).reduce((sum, item) => sum + item.quantity, 0);
     const modal = document.createElement("div");
     modal.className = "modal-backdrop";
@@ -918,13 +1178,16 @@ async function openOrderDetails(orderId) {
         <div class="modal-body">
           <section class="order-progress">
             <div class="order-progress-head"><strong>Delivery progress</strong><span class="status ${escapeHtml(progressStatus)}">${statusLabel(progressStatus)}</span></div>
+            ${canConfirmReceipt ? `<div class="receipt-alert" role="status">Your order is awaiting receipt confirmation. Please confirm whether you received all items.</div>` : ""}
             ${terminalMessage
               ? `<div class="order-progress-ended">${escapeHtml(terminalMessage)}</div>`
               : `<div class="timeline">${deliveryProgressStatuses.map((status, index) => `<div class="timeline-step ${index <= currentIndex ? "done" : ""}">${statusLabel(status)}</div>`).join("")}</div>`}
           </section>
           <div class="order-info-grid">
             <section class="order-info-card"><span>Deliver to</span><strong>${escapeHtml(order.delivery_address)}</strong></section>
-            <section class="order-info-card"><span>Payment</span><strong>${paymentMethodLabel}</strong>${order.payment ? `<small>${statusLabel(order.payment.status)}</small>` : ""}</section>
+            <section class="order-info-card"><span>Payment</span><strong>${paymentMethodText}</strong>${order.payment ? `<small>${statusLabel(order.payment.status)} · ${peso(order.payment.amount)}</small>${state.user.role === "admin" && order.payment.reference ? `<small>Reference: ${escapeHtml(order.payment.reference)}</small>` : ""}${state.user.role === "admin" && order.payment.verifiedAt ? `<small>Payment date: ${escapeHtml(order.payment.verifiedAt)}</small>` : ""}` : ""}</section>
+            ${order.customer ? `<section class="order-info-card"><span>Customer</span><strong>${escapeHtml(order.customer.name)}</strong><small>${escapeHtml(order.customer.phone || "Phone not provided")}</small></section>` : ""}
+            ${order.delivery?.personnel_name ? `<section class="order-info-card"><span>Delivery personnel</span><strong>${escapeHtml(order.delivery.personnel_name)}</strong><small>${escapeHtml(order.delivery.personnel_phone || "Contact not provided")}</small></section>` : ""}
           </div>
           <section class="order-items-section">
             <div class="order-section-heading"><h3>Items</h3><span>${itemCount} ${itemCount === 1 ? "item" : "items"}</span></div>
@@ -932,12 +1195,64 @@ async function openOrderDetails(orderId) {
             ${(order.items || []).map((item) => `<tr><td>${escapeHtml(item.name)}</td><td>${item.quantity}</td><td>${peso(item.unit_price)}</td><td>${peso(item.subtotal)}</td></tr>`).join("")}
             </tbody></table></div>
           </section>
+          ${(order.supplierFulfillments || []).length ? `<section class="history-section"><h3>Supplier fulfillment</h3><div class="order-info-grid">
+            ${order.supplierFulfillments.map((fulfillment) => `<article class="order-info-card">
+              <span>${escapeHtml(fulfillment.source_business_name)} · Supplier #${fulfillment.supplier_id}</span>
+              <strong><span class="status ${escapeHtml(fulfillment.status)}">${statusLabel(fulfillment.status)}</span></strong>
+              <small>Items subtotal: ${peso(fulfillment.subtotal)}</small>
+              ${state.user.role === "admin" && order.status === "pending" ? `
+                <label for="supplierAssignment-${fulfillment.supplier_id}">Assign this fulfillment to</label>
+                <select class="filter-select" id="supplierAssignment-${fulfillment.supplier_id}" data-fulfillment-source="${fulfillment.supplier_id}" required>
+                  <option value="">Select a Supplier</option>
+                  ${activeSuppliers.map((supplier) => `<option value="${supplier.id}">Supplier #${supplier.id} — ${escapeHtml(supplier.business_name)}</option>`).join("")}
+                </select>
+                <small data-selected-supplier="${fulfillment.supplier_id}">No Supplier selected</small>
+              ` : `<small>Assigned to Supplier #${fulfillment.assigned_supplier_id}: ${escapeHtml(fulfillment.business_name)}</small>`}
+            </article>`).join("")}
+          </div></section>` : ""}
+          ${(order.supplierFulfillmentHistory || []).length ? `<section class="history-section"><h3>Supplier fulfillment history</h3><ol class="history-list">
+            ${order.supplierFulfillmentHistory.map((entry) => `<li><strong>${escapeHtml(entry.business_name)}: ${entry.previous_status ? `${statusLabel(entry.previous_status)} → ` : ""}${statusLabel(entry.new_status)}</strong><span>${escapeHtml(entry.updated_by_name || (entry.updated_by_role === "system" ? "System" : entry.updated_by_role))} (${escapeHtml(entry.updated_by_role)}) · ${escapeHtml(entry.created_at)}</span>${entry.remarks ? `<small>${escapeHtml(entry.remarks)}</small>` : ""}</li>`).join("")}
+          </ol></section>` : ""}
+          ${cancellation ? `<section class="history-section"><h3>Cancellation request</h3><div class="order-info-card"><span class="status ${escapeHtml(cancellation.status)}">${statusLabel(cancellation.status)}</span><p>${escapeHtml(cancellation.reason)}</p><small>Requested ${escapeHtml(cancellation.requested_at)}${cancellation.decided_at ? ` · Decided ${escapeHtml(cancellation.decided_at)}` : ""}${cancellation.decided_by_name ? ` by ${escapeHtml(cancellation.decided_by_name)}` : ""}</small>${cancellation.decision_remarks ? `<p>${escapeHtml(cancellation.decision_remarks)}</p>` : ""}</div></section>` : ""}
+          ${order.cancellationHistory?.length ? `<section class="history-section"><h3>Cancellation history</h3><ol class="history-list">${order.cancellationHistory.map((entry) => `<li><strong>${escapeHtml(entry.action.replaceAll("_", " "))}</strong><span>${escapeHtml(entry.actor_name || "System")} · ${escapeHtml(entry.created_at)}</span><small>${escapeHtml(entry.details)}</small></li>`).join("")}</ol></section>` : ""}
+          ${canRequestCancellation ? `<section class="proof-upload"><h3>Request order cancellation</h3><label for="cancellationReason">Reason</label><textarea id="cancellationReason" rows="3" maxlength="1000" required placeholder="Tell us why you need to cancel"></textarea><button class="btn btn-secondary btn-block" data-request-cancellation="${order.id}" type="button">Request Cancellation</button></section>` : ""}
+          ${(order.paymentVerifications || []).length ? `<section class="proof-section"><h3>Payment verification history</h3>${order.paymentVerifications.map((verification) => `<article class="proof-card"><span class="status ${escapeHtml(verification.status)}">${statusLabel(verification.status)}</span><small>Submitted ${escapeHtml(verification.submitted_at)} by ${escapeHtml(verification.submitted_by_name || "Customer")}${verification.decided_at ? ` · Reviewed ${escapeHtml(verification.decided_at)}${verification.decided_by_name ? ` by ${escapeHtml(verification.decided_by_name)}` : ""}` : ""}</small>${verification.proof.startsWith("data:image/") ? `<img src="${escapeHtml(verification.proof)}" alt="Payment proof for order ${order.id}">` : `<p>${escapeHtml(verification.proof)}</p>`}${verification.decision_remarks ? `<p>${escapeHtml(verification.decision_remarks)}</p>` : ""}</article>`).join("")}</section>` : ""}
+          ${(order.paymentHistory || []).length ? `<section class="history-section"><h3>Payment status history</h3><ol class="history-list">${order.paymentHistory.map((entry) => `<li><strong>${entry.previous_status ? `${statusLabel(entry.previous_status)} → ` : ""}${statusLabel(entry.new_status)}</strong><span>${escapeHtml(entry.changed_by_name || (entry.changed_by_role === "system" ? "System" : entry.changed_by_role))} (${escapeHtml(entry.changed_by_role)}) · ${escapeHtml(entry.created_at)}</span>${entry.remarks ? `<small>${escapeHtml(entry.remarks)}</small>` : ""}</li>`).join("")}</ol></section>` : ""}
+          ${canSubmitPaymentProof ? `<section class="proof-upload"><h3>Submit payment proof</h3><label for="paymentProofImage">Payment receipt (optional)</label><input id="paymentProofImage" type="file" accept="image/jpeg,image/png,image/webp"><label for="paymentProofDetails">Payment details</label><textarea id="paymentProofDetails" rows="3" placeholder="Reference number or payment information"></textarea><button class="btn btn-secondary btn-block" data-submit-payment-proof="${order.id}" type="button">Submit for Verification</button></section>` : ""}
           <div class="order-totals">
-            <div class="summary-row"><span>Delivery fee</span><strong>${peso(order.delivery_fee)}</strong></div>
-            <div class="summary-row total"><span>Total</span><span>${peso(order.total)}</span></div>
+            ${state.user.role === "supplier" && order.fulfillment_supplier_count > 1
+              ? `<div class="summary-row total"><span>Your items subtotal</span><span>${peso(order.supplier_subtotal)}</span></div>`
+              : `<div class="summary-row"><span>Delivery fee</span><strong>${peso(order.delivery_fee)}</strong></div>
+                <div class="summary-row total"><span>Total</span><span>${peso(order.total)}</span></div>`}
           </div>
-          ${canConfirmDelivered || orderStatusAction || canAssignRider ? `<div class="order-actions">
-            ${canConfirmDelivered ? `<button class="btn btn-block" data-mark-delivered="${order.id}" type="button">${deliveredButtonLabel}</button>` : ""}
+          ${(order.history || []).length ? `<section class="history-section"><h3>Order status history</h3><ol class="history-list">
+            ${order.history.map((entry) => `<li><strong>${entry.previous_status ? `${statusLabel(entry.previous_status)} → ` : ""}${statusLabel(entry.new_status)}</strong><span>${escapeHtml(entry.updated_by_name || (entry.updated_by_role === "system" ? "System" : entry.updated_by_role))} (${escapeHtml(entry.updated_by_role)}) · ${escapeHtml(entry.created_at)}</span>${entry.remarks ? `<small>${escapeHtml(entry.remarks)}</small>` : ""}</li>`).join("")}
+          </ol></section>` : ""}
+          ${(order.proofs || []).length ? `<section class="proof-section"><h3>Proof of delivery</h3>${order.proofs.map((proof) => `
+            <article class="proof-card">${proof.proof.startsWith("data:image/")
+              ? `<img src="${escapeHtml(proof.proof)}" alt="Proof of delivery for order ${order.id}">`
+              : `<p>${escapeHtml(proof.proof)}</p>`}
+              <small>Submitted by ${escapeHtml(proof.submitted_by_name)} · ${escapeHtml(proof.created_at)}</small>
+              ${proof.remarks ? `<p>${escapeHtml(proof.remarks)}</p>` : ""}
+              ${proof.verified_at ? `<small>Verified by ${escapeHtml(proof.verified_by_name || "Admin")} · ${escapeHtml(proof.verified_at)}</small>` : ""}
+            </article>`).join("")}</section>` : ""}
+          ${(order.confirmationReports || []).length ? `<section class="proof-section"><h3>Delivery confirmation reports</h3>${order.confirmationReports.map((report) => `
+            <article class="proof-card"><strong>Customer reported: not yet received</strong><small>${escapeHtml(report.customer_name || "Customer")} · ${escapeHtml(report.created_at)}</small><p>${escapeHtml(report.details)}</p></article>`).join("")}</section>` : ""}
+          ${canSubmitProof ? `<section class="proof-upload"><h3>Submit proof of delivery</h3>
+            <label for="proofImage">Delivery photo (optional)</label><input id="proofImage" type="file" accept="image/jpeg,image/png,image/webp">
+            <label for="proofDescription">Proof details</label><textarea id="proofDescription" rows="3" placeholder="Describe the handoff or delivery location"></textarea>
+            <label for="proofRemarks">Remarks (optional)</label><input id="proofRemarks" type="text" maxlength="1000" placeholder="Additional delivery information">
+            <button class="btn btn-secondary btn-block" data-submit-proof="${order.id}" type="button">Upload Proof</button>
+          </section>` : ""}
+          ${canConfirmReceipt || canVerifyProof || deliveryAction || orderStatusAction || canAssignRider || canViewProof || canDecideCancellation || canDecidePayment || canRecordRefund || canRecordCashCollection ? `<div class="order-actions">
+            ${canConfirmReceipt ? `<button class="btn btn-block" data-receipt-confirm="yes" type="button">YES, I RECEIVED MY ORDER</button><button class="btn btn-secondary btn-block" data-receipt-confirm="no" type="button">NOT YET RECEIVED</button>` : ""}
+            ${canVerifyProof ? `<button class="btn btn-block" data-verify-delivery="${order.id}" type="button">Verify Delivery</button>` : ""}
+            ${canViewProof ? `<button class="btn btn-secondary btn-block" data-view-delivery-proof type="button">View Delivery Proof</button>` : ""}
+            ${canDecideCancellation ? `<button class="btn btn-danger btn-block" data-cancellation-decision="approved" type="button">Approve Cancellation</button><button class="btn btn-secondary btn-block" data-cancellation-decision="rejected" type="button">Reject Cancellation</button>` : ""}
+            ${canDecidePayment ? `<button class="btn btn-block" data-payment-decision="approved" type="button">Approve Payment</button><button class="btn btn-secondary btn-block" data-payment-decision="rejected" type="button">Reject Payment</button>` : ""}
+            ${canRecordRefund ? `<button class="btn btn-secondary btn-block" data-record-refund type="button">Record Processed Refund</button>` : ""}
+            ${deliveryAction ? `<button class="btn btn-block" data-delivery-order-action="${deliveryAction.status}" type="button">${deliveryAction.label}</button>` : ""}
+            ${canRecordCashCollection ? `<button class="btn btn-secondary btn-block" data-record-cash-collection="${order.id}" type="button">Record Cash Collection</button>` : ""}
             ${orderStatusAction ? `<button class="btn btn-block" data-order-status-action="${order.id}" type="button">${orderStatusAction.label}</button>` : ""}
             ${canAssignRider ? `<button class="btn btn-block" data-assign-order-rider="${order.id}" type="button">Assign a delivery rider</button>` : ""}
           </div>` : ""}
@@ -946,32 +1261,242 @@ async function openOrderDetails(orderId) {
     document.body.appendChild(modal);
     modal.querySelector("[data-close-modal]").addEventListener("click", () => modal.remove());
     modal.addEventListener("click", (event) => { if (event.target === modal) modal.remove(); });
-    modal.querySelector("[data-mark-delivered]")?.addEventListener("click", async (event) => {
+    modal.querySelectorAll("[data-fulfillment-source]").forEach((select) => {
+      select.addEventListener("change", () => {
+        const selected = activeSuppliers.find((supplier) => String(supplier.id) === select.value);
+        const label = modal.querySelector(`[data-selected-supplier="${select.dataset.fulfillmentSource}"]`);
+        label.textContent = selected
+          ? `Selected: Supplier #${selected.id} — ${selected.business_name}`
+          : "No Supplier selected";
+      });
+    });
+    modal.querySelector("[data-request-cancellation]")?.addEventListener("click", async (event) => {
       const button = event.currentTarget;
+      const reason = modal.querySelector("#cancellationReason").value.trim();
+      if (!reason) {
+        toast("Enter a reason for cancellation.", "error");
+        return;
+      }
+      if (!confirm(`Submit a cancellation request for Order #${order.id}?`)) return;
       button.disabled = true;
-      button.textContent = "Updating delivery...";
+      button.textContent = "Submitting...";
       try {
-        await api(`/api/deliveries/${order.id}/status`, {
-          method: "PATCH",
-          body: JSON.stringify({ status: "delivered" })
+        await api(`/api/orders/${order.id}/cancellation-request`, {
+          method: "POST",
+          body: JSON.stringify({ reason })
         });
         modal.remove();
-        toast(`Order #${order.id} marked as delivered.`);
+        toast("Cancellation request submitted for review.");
         renderOrders();
       } catch (error) {
         toast(error.message, "error");
         button.disabled = false;
-        button.textContent = deliveredButtonLabel;
+        button.textContent = "Request Cancellation";
       }
+    });
+    modal.querySelectorAll("[data-cancellation-decision]").forEach((button) => {
+      button.addEventListener("click", async () => {
+        const decision = button.dataset.cancellationDecision;
+        const label = decision === "approved" ? "Approve Cancellation" : "Reject Cancellation";
+        if (!confirm(`${label} for Order #${order.id}?`)) return;
+        const remarks = prompt("Optional decision remarks:") || "";
+        const decisionButtons = [...modal.querySelectorAll("[data-cancellation-decision]")];
+        decisionButtons.forEach((item) => { item.disabled = true; });
+        button.textContent = "Saving...";
+        try {
+          await api(`/api/orders/${order.id}/cancellation-request`, {
+            method: "PATCH",
+            body: JSON.stringify({ decision, remarks })
+          });
+          modal.remove();
+          toast(`Cancellation request ${decision}.`);
+          renderOrders();
+        } catch (error) {
+          toast(error.message, "error");
+          decisionButtons.forEach((item) => {
+            item.disabled = false;
+            item.textContent = item.dataset.cancellationDecision === "approved" ? "Approve Cancellation" : "Reject Cancellation";
+          });
+        }
+      });
+    });
+    modal.querySelectorAll("[data-payment-decision]").forEach((button) => {
+      button.addEventListener("click", async () => {
+        const decision = button.dataset.paymentDecision;
+        const label = decision === "approved" ? "Approve Payment" : "Reject Payment";
+        if (!confirm(`${label} for Order #${order.id}?`)) return;
+        const remarks = prompt("Optional verification remarks:") || "";
+        const decisionButtons = [...modal.querySelectorAll("[data-payment-decision]")];
+        decisionButtons.forEach((item) => { item.disabled = true; });
+        button.textContent = "Verifying...";
+        try {
+          await api(`/api/payments/${order.id}/verify`, {
+            method: "POST",
+            body: JSON.stringify({ decision, remarks })
+          });
+          modal.remove();
+          toast(`Payment ${decision === "approved" ? "verified" : "rejected"}.`);
+          renderOrders();
+        } catch (error) {
+          toast(error.message, "error");
+          decisionButtons.forEach((item) => {
+            item.disabled = false;
+            item.textContent = item.dataset.paymentDecision === "approved" ? "Approve Payment" : "Reject Payment";
+          });
+        }
+      });
+    });
+    modal.querySelector("[data-submit-payment-proof]")?.addEventListener("click", async (event) => {
+      const button = event.currentTarget;
+      const file = modal.querySelector("#paymentProofImage").files[0];
+      let proof = modal.querySelector("#paymentProofDetails").value.trim();
+      button.disabled = true;
+      if (file) {
+        if (!["image/jpeg", "image/png", "image/webp"].includes(file.type) || file.size > 650000) {
+          toast("Choose a JPEG, PNG, or WebP image smaller than 650 KB.", "error");
+          button.disabled = false;
+          return;
+        }
+        button.textContent = "Preparing proof...";
+        try {
+          proof = await new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(reader.result);
+            reader.onerror = () => reject(new Error("Could not read the selected image"));
+            reader.readAsDataURL(file);
+          });
+        } catch (error) {
+          toast(error.message, "error");
+          button.disabled = false;
+          button.textContent = "Submit for Verification";
+          return;
+        }
+      }
+      if (!proof) {
+        toast("Choose a payment receipt or enter payment details.", "error");
+        button.disabled = false;
+        button.textContent = "Submit for Verification";
+        return;
+      }
+      button.textContent = "Submitting...";
+      try {
+        await api(`/api/payments/${order.id}/proof`, {
+          method: "POST",
+          body: JSON.stringify({ proof })
+        });
+        modal.remove();
+        toast("Payment proof submitted for verification.");
+        openOrderDetails(order.id);
+      } catch (error) {
+        toast(error.message, "error");
+        button.disabled = false;
+        button.textContent = "Submit for Verification";
+      }
+    });
+    modal.querySelector("[data-record-refund]")?.addEventListener("click", async (event) => {
+      const button = event.currentTarget;
+      if (!confirm("Only continue after the refund has been successfully processed outside this system. Record it now?")) return;
+      const refundReference = prompt("Enter the successful refund reference:");
+      if (!refundReference?.trim()) return;
+      button.disabled = true;
+      button.textContent = "Recording...";
+      try {
+        await api(`/api/payments/${order.id}/refund`, {
+          method: "POST",
+          body: JSON.stringify({ refundReference: refundReference.trim() })
+        });
+        modal.remove();
+        toast(`Refund recorded for Order #${order.id}.`);
+        renderOrders();
+      } catch (error) {
+        toast(error.message, "error");
+        button.disabled = false;
+        button.textContent = "Record Processed Refund";
+      }
+    });
+    modal.querySelector("[data-view-delivery-proof]")?.addEventListener("click", () => {
+      modal.querySelector(".proof-section")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+    modal.querySelector("[data-delivery-order-action]")?.addEventListener("click", async (event) => {
+      const button = event.currentTarget;
+      if (!confirm(`${button.textContent}?`)) return;
+      button.disabled = true;
+      const label = button.textContent;
+      button.textContent = "Updating delivery...";
+      try {
+        await api(`/api/deliveries/${order.id}/status`, {
+          method: "PATCH",
+          body: JSON.stringify({ status: deliveryAction.status })
+        });
+        modal.remove();
+        toast(`Order #${order.id}: ${label.toLowerCase()} completed.`);
+        renderOrders();
+      } catch (error) {
+        toast(error.message, "error");
+        button.disabled = false;
+        button.textContent = label;
+      }
+    });
+    modal.querySelector("[data-record-cash-collection]")?.addEventListener("click", async (event) => {
+      const button = event.currentTarget;
+      if (!confirm(`Confirm cash collection for Order #${order.id}?`)) return;
+      button.disabled = true;
+      button.textContent = "Recording...";
+      try {
+        await api(`/api/payments/${order.id}/cash-collection`, { method: "POST", body: JSON.stringify({}) });
+        modal.remove();
+        toast(`Cash collection for Order #${order.id} recorded as paid.`);
+        renderOrders();
+      } catch (error) {
+        toast(error.message, "error");
+        button.disabled = false;
+        button.textContent = "Record Cash Collection";
+      }
+    });
+    modal.querySelectorAll("[data-receipt-confirm]").forEach((button) => {
+      button.addEventListener("click", async () => {
+        const received = button.dataset.receiptConfirm === "yes";
+        const confirmation = received
+          ? "Confirm that you received this order?"
+          : "Report that you have not received this order yet?";
+        if (!confirm(confirmation)) return;
+        const buttons = [...modal.querySelectorAll("[data-receipt-confirm]")];
+        buttons.forEach((item) => { item.disabled = true; });
+        button.textContent = "Submitting...";
+        try {
+          await api(`/api/orders/${order.id}/receipt-confirmation`, {
+            method: "POST",
+            body: JSON.stringify({ received })
+          });
+          modal.remove();
+          toast(received ? "Delivery confirmed. Thank you!" : "We reported this delivery for investigation.");
+          renderOrders();
+        } catch (error) {
+          toast(error.message, "error");
+          buttons.forEach((item) => { item.disabled = false; });
+          button.textContent = received ? "YES, I RECEIVED MY ORDER" : "NOT YET RECEIVED";
+        }
+      });
     });
     modal.querySelector("[data-order-status-action]")?.addEventListener("click", async (event) => {
       const button = event.currentTarget;
+      const supplierAssignments = orderStatusAction.status === "confirmed"
+        ? [...modal.querySelectorAll("[data-fulfillment-source]")].map((select) => ({
+          sourceSupplierId: Number(select.dataset.fulfillmentSource),
+          supplierId: Number(select.value)
+        }))
+        : undefined;
+      if (supplierAssignments && supplierAssignments.some((assignment) => !assignment.supplierId)) {
+        toast("Select an active Supplier for every fulfillment group before confirming.", "error");
+        return;
+      }
+      if (!confirm(`${orderStatusAction.label} for Order #${order.id}?`)) return;
       button.disabled = true;
       button.textContent = "Updating order...";
       try {
         await api(`/api/orders/${order.id}/status`, {
           method: "PATCH",
-          body: JSON.stringify({ status: orderStatusAction.status })
+          body: JSON.stringify({ status: orderStatusAction.status, ...(supplierAssignments ? { supplierAssignments } : {}) })
         });
         modal.remove();
         toast(`Order #${order.id} updated to ${statusLabel(orderStatusAction.status)}.`);
@@ -980,6 +1505,70 @@ async function openOrderDetails(orderId) {
         toast(error.message, "error");
         button.disabled = false;
         button.textContent = orderStatusAction.label;
+      }
+    });
+    modal.querySelector("[data-submit-proof]")?.addEventListener("click", async (event) => {
+      const button = event.currentTarget;
+      button.disabled = true;
+      button.textContent = "Preparing proof...";
+      const file = modal.querySelector("#proofImage").files[0];
+      let proof = modal.querySelector("#proofDescription").value.trim();
+      if (file) {
+        if (file.size > 650000) {
+          toast("Please choose an image smaller than 650 KB.", "error");
+          button.disabled = false;
+          button.textContent = "Upload Proof";
+          return;
+        }
+        try {
+          proof = await new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(reader.result);
+            reader.onerror = () => reject(new Error("Could not read the selected image"));
+            reader.readAsDataURL(file);
+          });
+        } catch (error) {
+          toast(error.message, "error");
+          button.disabled = false;
+          button.textContent = "Upload Proof";
+          return;
+        }
+      }
+      if (!proof) {
+        toast("Choose a delivery photo or enter proof details.", "error");
+        button.disabled = false;
+        button.textContent = "Upload Proof";
+        return;
+      }
+      button.textContent = "Uploading...";
+      try {
+        await api(`/api/deliveries/${order.id}/proof`, {
+          method: "POST",
+          body: JSON.stringify({ proof, remarks: modal.querySelector("#proofRemarks").value.trim() })
+        });
+        modal.remove();
+        toast("Proof of delivery uploaded for admin review.");
+        openOrderDetails(order.id);
+      } catch (error) {
+        toast(error.message, "error");
+        button.disabled = false;
+        button.textContent = "Upload Proof";
+      }
+    });
+    modal.querySelector("[data-verify-delivery]")?.addEventListener("click", async (event) => {
+      const button = event.currentTarget;
+      if (!confirm(`Verify delivery for Order #${order.id} using the submitted proof?`)) return;
+      button.disabled = true;
+      button.textContent = "Verifying...";
+      try {
+        await api(`/api/deliveries/${order.id}/verify`, { method: "POST", body: JSON.stringify({}) });
+        modal.remove();
+        toast(`Order #${order.id} verified as delivered.`);
+        renderOrders();
+      } catch (error) {
+        toast(error.message, "error");
+        button.disabled = false;
+        button.textContent = "Verify Delivery";
       }
     });
     modal.querySelector("[data-assign-order-rider]")?.addEventListener("click", () => {
@@ -1219,24 +1808,30 @@ function renderDeliveryTable() {
     container.innerHTML = `<div class="empty">No deliveries found</div>`;
     return;
   }
-  container.innerHTML = `<table><thead><tr><th>Order</th><th>Address</th><th>Status</th><th>Personnel</th><th>Distance</th><th>ETA</th><th>Action</th></tr></thead><tbody>
+  container.innerHTML = `<table><thead><tr><th>Order</th><th>Address</th><th>Customer</th><th>Status</th><th>Personnel</th><th>Distance</th><th>ETA</th><th>Action</th></tr></thead><tbody>
     ${deliveries.map((delivery) => {
       const riderAction = state.user.role === "delivery" && delivery.personnel_id === state.user.id
         ? ({
-          assigned: { status: "in_transit", label: "Out for delivery" },
-          picked_up: { status: "in_transit", label: "Confirm out for delivery" },
-          in_transit: { status: "delivered", label: "Confirm delivered" }
+          assigned: { status: "in_transit", label: "Confirm Pickup" },
+          in_transit: delivery.order_status === "in_transit"
+            ? { status: "awaiting_receipt_confirmation", label: "Request Delivery Confirmation" }
+            : null
         }[delivery.status] || null)
         : null;
+      const canCollectCash = state.user.role === "delivery" && delivery.personnel_id === state.user.id
+        && delivery.order_status === "awaiting_receipt_confirmation"
+        && delivery.payment_method === "cash_on_delivery" && delivery.payment_status === "pending";
       return `
-      <tr data-select-delivery="${delivery.order_id}" style="cursor:pointer"><td><strong>#${delivery.order_id}</strong></td><td>${escapeHtml(delivery.delivery_address || "Not provided")}</td><td><span class="status ${delivery.status === "assigned" && delivery.order_status === "confirmed" ? "confirmed" : escapeHtml(delivery.status)}">${delivery.status === "assigned" && delivery.order_status === "confirmed" ? "Confirmed" : statusLabel(delivery.status)}</span></td><td>${delivery.personnel_id
+      <tr data-select-delivery="${delivery.order_id}" style="cursor:pointer"><td><strong>#${delivery.order_id}</strong></td><td>${escapeHtml(delivery.delivery_address || "Not provided")}</td><td>${delivery.customer_name ? `${escapeHtml(delivery.customer_name)}<br><small>${escapeHtml(delivery.customer_phone || "No phone")}</small>` : "—"}</td><td><span class="status ${escapeHtml(delivery.order_status)}">${statusLabel(delivery.order_status)}</span></td><td>${delivery.personnel_id
         ? `<div class="assigned-rider"><button class="assigned-rider-button" type="button" disabled>Assigned delivery rider</button><small>${escapeHtml(delivery.personnel_name || `Personnel ${delivery.personnel_id}`)}</small></div>`
         : canAssign && delivery.order_status === "ready" && delivery.status === "pending"
           ? `<button class="btn btn-secondary btn-small" data-assign-delivery="${delivery.order_id}" type="button">Assign a delivery rider</button>`
           : canAssign
             ? "Awaiting dispatch readiness"
           : "Unassigned"}</td><td>${delivery.distance_km ? `${delivery.distance_km} km` : "—"}</td><td>${delivery.estimated_minutes ? `${delivery.estimated_minutes} min` : "—"}</td>
-        <td>${riderAction ? `<button class="btn btn-small" data-delivery-next-status="${riderAction.status}" data-delivery-order="${delivery.order_id}" data-delivery-action-label="${riderAction.label}" type="button">${riderAction.label}</button>` : "—"}</td></tr>`;
+        <td>${riderAction ? `<button class="btn btn-small" data-delivery-next-status="${riderAction.status}" data-delivery-order="${delivery.order_id}" data-delivery-action-label="${riderAction.label}" type="button">${riderAction.label}</button>` : ""}
+          ${canCollectCash ? `<button class="btn btn-secondary btn-small" data-delivery-cash-collection="${delivery.order_id}" type="button">Record Cash</button>` : ""}
+          ${riderAction || canCollectCash ? "" : "—"}</td></tr>`;
     }).join("")}
   </tbody></table>`;
   container.querySelectorAll("[data-select-delivery]").forEach((row) => {
@@ -1252,12 +1847,32 @@ function renderDeliveryTable() {
     button.addEventListener("click", async (event) => {
       event.stopPropagation();
       const { deliveryOrder, deliveryNextStatus, deliveryActionLabel } = button.dataset;
+      if (!confirm(`${deliveryActionLabel} for Order #${deliveryOrder}?`)) return;
       button.disabled = true;
       button.textContent = "Updating...";
       try {
         await api(`/api/deliveries/${deliveryOrder}/status`, {
           method: "PATCH",
           body: JSON.stringify({ status: deliveryNextStatus })
+        });
+        container.querySelectorAll("[data-delivery-cash-collection]").forEach((button) => {
+          button.addEventListener("click", async (event) => {
+            event.stopPropagation();
+            const orderId = Number(button.dataset.deliveryCashCollection);
+            if (!confirm(`Confirm cash collection for Order #${orderId}?`)) return;
+            button.disabled = true;
+            button.textContent = "Recording...";
+            try {
+              await api(`/api/payments/${orderId}/cash-collection`, { method: "POST", body: JSON.stringify({}) });
+              toast(`Cash collection for Order #${orderId} recorded as paid.`);
+              window.currentDeliveries = await api("/api/deliveries");
+              renderDeliveryTable();
+            } catch (error) {
+              toast(error.message, "error");
+              button.disabled = false;
+              button.textContent = "Record Cash";
+            }
+          });
         });
         toast(`Order #${deliveryOrder}: ${deliveryActionLabel.toLowerCase()} confirmed.`);
         button.textContent = "Updated";
@@ -1307,6 +1922,7 @@ async function openAvailablePersonnelModal(orderId, onAssigned) {
       </div>`).join("");
     list.querySelectorAll("[data-assign-rider]").forEach((button) => {
       button.addEventListener("click", async () => {
+        if (!confirm(`Assign ${button.closest(".rider-option").querySelector("strong").textContent} to Order #${orderId}?`)) return;
         button.disabled = true;
         button.textContent = "Assigning...";
         try {
@@ -1525,6 +2141,7 @@ async function renderProfile() {
 
 async function router() {
   stopStockRefresh();
+  stopWorkflowRefresh();
   const route = routeName();
   if (route === "login" || route === "register") {
     renderAuth(route);

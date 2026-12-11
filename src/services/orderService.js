@@ -31,7 +31,8 @@ export function transitionOrder(currentStatus, nextStatus) {
     preparing: ["ready", "cancelled"],
     ready: ["assigned", "cancelled"],
     assigned: ["in_transit", "cancelled"],
-    in_transit: ["delivered", "cancelled"],
+    in_transit: ["awaiting_receipt_confirmation", "cancelled"],
+    awaiting_receipt_confirmation: ["delivered", "cancelled"],
     delivered: [],
     rejected: [],
     cancelled: []

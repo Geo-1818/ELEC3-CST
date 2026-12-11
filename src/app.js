@@ -11,6 +11,7 @@ import { createProductsRouter } from "./routes/products.js";
 import { createInventoryRouter } from "./routes/inventory.js";
 import { createOrdersRouter } from "./routes/orders.js";
 import { createDeliveriesRouter } from "./routes/deliveries.js";
+import { createNotificationsRouter } from "./routes/notifications.js";
 import { createPaymentsRouter } from "./routes/payments.js";
 import { createReportsRouter } from "./routes/reports.js";
 import { createExternalRouter } from "./routes/external.js";
@@ -35,6 +36,7 @@ export function createApp(db) {
   app.use("/api/inventory", createInventoryRouter(db));
   app.use("/api/orders", createOrdersRouter(db));
   app.use("/api/deliveries", createDeliveriesRouter(db));
+  app.use("/api/notifications", createNotificationsRouter(db));
   app.use("/api/payments", createPaymentsRouter(db));
   app.use("/api/reports", createReportsRouter(db));
   app.use("/api/external", createExternalRouter());
