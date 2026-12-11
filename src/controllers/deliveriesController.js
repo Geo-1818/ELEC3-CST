@@ -64,6 +64,7 @@ export function createDeliveriesController(db) {
         });
       } catch (error) { return next(error); }
       orderEvents.emit("order:statusChanged", { db, orderId, customerId, status: orderStatus });
+      orderEvents.emit("delivery:assigned", { db, orderId, personnelId });
       res.json(db.prepare("SELECT * FROM deliveries WHERE order_id=?").get(orderId));
     },
     updateStatus(req, res, next) {
@@ -101,8 +102,22 @@ export function createDeliveriesController(db) {
         }
       });
       if (req.body.status === "delivered" && order.status !== "delivered") {
-        orderEvents.emit("order:statusChanged", { db, orderId, customerId: order.customer_id, status: "delivered" });
+        orderEvents.emit("order:statusChanged", {
+          db,
+          orderId,
+          customerId: order.customer_id,
+          status: "delivered",
+          actorRole: req.user.role
+        });
       }
+      orderEvents.emit("delivery:statusChanged", {
+        db,
+        orderId,
+        customerId: order.customer_id,
+        personnelId: delivery.personnel_id,
+        status: req.body.status,
+        actorRole: req.user.role
+      });
       res.json(db.prepare("SELECT d.*,o.status order_status FROM deliveries d JOIN orders o ON o.id=d.order_id WHERE d.order_id=?").get(orderId));
     }
   };

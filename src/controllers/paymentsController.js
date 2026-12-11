@@ -1,4 +1,5 @@
 import { notFound, forbidden, badRequest } from "../utils/errors.js";
+import { orderEvents } from "../events/orderEvents.js";
 import {
   createXenditInvoice,
   isSupportedXenditPaymentChannel,
@@ -73,6 +74,8 @@ export function createPaymentsController(db) {
       if (req.body?.amount !== undefined && Number(req.body.amount) !== Number(payment.amount)) return res.status(400).json({ error: "Payment amount does not match the order", code: "VALIDATION_ERROR" });
       if (payment.status === "paid" && status === "paid") return res.status(200).json({ received: true, reference, status: "paid", duplicate: true });
       db.prepare("UPDATE payments SET status=?,updated_at=CURRENT_TIMESTAMP WHERE id=?").run(status, payment.id);
+      const order = db.prepare("SELECT customer_id FROM orders WHERE id=?").get(payment.order_id);
+      orderEvents.emit("payment:statusChanged", { db, orderId: payment.order_id, customerId: order?.customer_id, status });
       res.status(200).json({ received: true, reference, status });
     }
   };

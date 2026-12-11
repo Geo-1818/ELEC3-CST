@@ -31,6 +31,7 @@ Fish orders coordinated through scattered calls and messages are difficult to tr
 - Xendit invoice requests and verified payment webhooks, configured for sandbox use.
 - Nominatim geocoding, OSRM route distance estimates, and Leaflet map display.
 - Database notifications for order status changes and summary/CSV reports.
+- Role-targeted in-app notifications: admins receive new-order, dispatch-ready, and payment/delivery attention alerts; suppliers receive new orders and admin decisions; customers receive order, delivery, and payment updates; riders receive delivery assignments, cancellations, and customer receipt confirmations. The header notification menu shows unread counts, polls for updates, and supports marking notifications read.
 - Responsive web interface, architecture page, and AI-comparison page.
 
 Existing engineered-interface captures:
@@ -341,9 +342,9 @@ All four seeded accounts use `TestPass123!`.
 
 ## 12. Testing
 
-Run `npm test` (Node's built-in test runner). The latest verified run has **58 passed, 0 failed**; the captured console output is in [docs/test-results.txt](docs/test-results.txt).
+Run `npm test` (Node's built-in test runner). The latest verified run has **60 passed, 0 failed**; the captured console output is in [docs/test-results.txt](docs/test-results.txt).
 
-Coverage includes order validation and totals, allowed/invalid transitions, resolved and rejected external-service Promises, Nominatim request pacing, route caching and invalid coordinates, API success/400/404 paths, CSV response and persisted file, order event notifications, payment webhook verification, sandbox-only credential checks, and a mocked Xendit invoice call. Tests use Node's `node:test` and `node:assert/strict`; external calls are mocked.
+Coverage includes order validation and totals, allowed/invalid transitions, resolved and rejected external-service Promises, Nominatim request pacing, route caching and invalid coordinates, API success/400/404 paths, CSV response and persisted file, role-targeted order/delivery/payment notifications and user-scoped read operations, payment webhook verification, sandbox-only credential checks, and a mocked Xendit invoice call. Tests use Node's `node:test` and `node:assert/strict`; external calls are mocked.
 
 Test result capture: `TODO(team): add screenshot of the final npm test output`
 

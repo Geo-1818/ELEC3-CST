@@ -11,7 +11,8 @@ const state = {
   products: [],
   category: "all",
   search: "",
-  stopStockRefresh: null
+  stopStockRefresh: null,
+  notificationTimer: null
 };
 
 const icons = {
@@ -98,6 +99,62 @@ function stopStockRefresh() {
   state.stopStockRefresh = null;
 }
 
+function stopNotificationRefresh() {
+  if (state.notificationTimer) clearInterval(state.notificationTimer);
+  state.notificationTimer = null;
+}
+
+function renderNotificationItems(notifications) {
+  const list = document.querySelector("#notificationList");
+  if (!list) return;
+  if (!notifications.length) {
+    list.innerHTML = `<p class="notification-empty">You’re all caught up.</p>`;
+    return;
+  }
+  list.innerHTML = notifications.map((notification) => `
+    <button class="notification-item ${notification.read ? "read" : "unread"}" data-notification-id="${notification.id}" type="button">
+      <strong>${escapeHtml(notification.title)}</strong>
+      <span>${escapeHtml(notification.message)}</span>
+      <small>${escapeHtml(notification.created_at)}</small>
+    </button>`).join("");
+  list.querySelectorAll("[data-notification-id]").forEach((button) => {
+    button.addEventListener("click", async () => {
+      try {
+        await api(`/api/notifications/${Number(button.dataset.notificationId)}/read`, { method: "PATCH" });
+        await refreshNotifications();
+      } catch (error) {
+        toast(`Could not update notification: ${error.message}`, "error");
+      }
+    });
+  });
+}
+
+async function refreshNotifications() {
+  const data = await api("/api/notifications?limit=30");
+  const badge = document.querySelector("#notificationCount");
+  const markAllButton = document.querySelector("#markAllNotificationsRead");
+  if (!badge || !markAllButton) return;
+  badge.textContent = data.unreadCount > 99 ? "99+" : String(data.unreadCount);
+  badge.hidden = data.unreadCount === 0;
+  markAllButton.disabled = data.unreadCount === 0;
+  const panel = document.querySelector("#notificationsPanel");
+  if (!panel.hidden) renderNotificationItems(data.notifications);
+}
+
+function startNotificationRefresh() {
+  stopNotificationRefresh();
+  const refresh = async () => {
+    try {
+      await refreshNotifications();
+    } catch (error) {
+      stopNotificationRefresh();
+      toast(`Notifications stopped updating: ${error.message}`, "error");
+    }
+  };
+  refresh();
+  state.notificationTimer = setInterval(refresh, 30000);
+}
+
 function startSupplierStockRefresh(refresh) {
   stopStockRefresh();
   if (state.user.role !== "supplier") return;
@@ -179,6 +236,7 @@ function bindPasswordToggles(root = document) {
 }
 
 function renderAuth(mode) {
+  stopNotificationRefresh();
   const isRegister = mode === "register";
   app.innerHTML = `
     <main class="auth-shell">
@@ -307,6 +365,7 @@ function routeName() {
 }
 
 function renderShell(title) {
+  stopNotificationRefresh();
   const route = routeName();
   app.innerHTML = `
     <div class="app-shell">
@@ -330,7 +389,21 @@ function renderShell(title) {
         <header class="topbar">
           <button class="mobile-menu" id="menuButton" type="button" aria-label="Open navigation">☰</button>
           <div class="topbar-title">FishTrack Operations</div>
-          <div class="topbar-actions"><span class="status">${escapeHtml(state.user.role)}</span></div>
+          <div class="topbar-actions">
+            <div class="notification-menu">
+              <button class="btn btn-secondary notification-button" id="notificationButton" type="button" aria-expanded="false" aria-controls="notificationsPanel">
+                Notifications <span class="notification-count" id="notificationCount" hidden>0</span>
+              </button>
+              <section class="notification-panel" id="notificationsPanel" aria-label="Notifications" hidden>
+                <div class="notification-panel-head">
+                  <strong>Notifications</strong>
+                  <button class="text-button" id="markAllNotificationsRead" type="button" disabled>Mark all read</button>
+                </div>
+                <div class="notification-list" id="notificationList"><p class="notification-empty">Loading notifications…</p></div>
+              </section>
+            </div>
+            <span class="status">${escapeHtml(state.user.role)}</span>
+          </div>
         </header>
         <main class="content" id="pageContent"></main>
       </div>
@@ -338,6 +411,28 @@ function renderShell(title) {
   document.querySelector("#menuButton").addEventListener("click", () => document.querySelector("#sidebar").classList.toggle("open"));
   document.querySelector("#logoutButton").addEventListener("click", logout);
   document.querySelectorAll(".nav-item").forEach((link) => link.addEventListener("click", () => document.querySelector("#sidebar").classList.remove("open")));
+  const notificationButton = document.querySelector("#notificationButton");
+  const notificationPanel = document.querySelector("#notificationsPanel");
+  notificationButton.addEventListener("click", async () => {
+    notificationPanel.hidden = !notificationPanel.hidden;
+    notificationButton.setAttribute("aria-expanded", String(!notificationPanel.hidden));
+    if (notificationPanel.hidden) return;
+    document.querySelector("#notificationList").innerHTML = `<p class="notification-empty">Loading notifications…</p>`;
+    try {
+      await refreshNotifications();
+    } catch (error) {
+      document.querySelector("#notificationList").innerHTML = `<p class="notification-error">${escapeHtml(error.message)}</p>`;
+    }
+  });
+  document.querySelector("#markAllNotificationsRead").addEventListener("click", async () => {
+    try {
+      await api("/api/notifications/read-all", { method: "PATCH" });
+      await refreshNotifications();
+    } catch (error) {
+      toast(`Could not update notifications: ${error.message}`, "error");
+    }
+  });
+  startNotificationRefresh();
   return document.querySelector("#pageContent");
 }
 

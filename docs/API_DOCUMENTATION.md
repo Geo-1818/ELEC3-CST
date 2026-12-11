@@ -11,6 +11,9 @@ Online invoice creation is sandbox-only. It requires `XENDIT_MODE=sandbox` and a
 | POST | `/api/auth/login` | Start session | `{email,password}` | 200 token/user | Public |
 | POST | `/api/auth/logout` | End session | None | 200 message | Authenticated |
 | GET | `/api/auth/me` | Current user | None | 200 user | Authenticated |
+| GET | `/api/notifications` | List the signed-in user's recent notifications and unread count | Optional `limit` (1–100) | 200 `{notifications,unreadCount}` | Authenticated |
+| PATCH | `/api/notifications/:id/read` | Mark one owned notification as read | None | 200 `{id,read}` | Authenticated |
+| PATCH | `/api/notifications/read-all` | Mark all of the signed-in user's notifications as read | None | 200 `{updated}` | Authenticated |
 | GET | `/api/users` | List users | None | 200 array | Admin |
 | POST | `/api/users` | Administratively create any authorized role | `{name,email,password,role,phone,address}` | 201 user | Admin |
 | PUT | `/api/users/:id` | Update user | `{name,phone,address,role,active}` | 200 user | Admin |

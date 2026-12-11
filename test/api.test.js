@@ -91,6 +91,49 @@ test("protected route rejects missing authentication", async () => {
   assert.equal((await response.json()).code, "UNAUTHORIZED");
 });
 
+test("notifications are private to each user and can be marked read", async () => {
+  db.prepare("DELETE FROM notifications").run();
+  const customerNotificationId = Number(db.prepare(
+    "INSERT INTO notifications (user_id,title,message) VALUES (?,?,?)"
+  ).run(1, "Customer notice", "A customer-only notification").lastInsertRowid);
+  const adminNotificationId = Number(db.prepare(
+    "INSERT INTO notifications (user_id,title,message) VALUES (?,?,?)"
+  ).run(2, "Admin notice", "An admin-only notification").lastInsertRowid);
+  const customerToken = jwt.sign({ id: 1, role: "customer" }, process.env.JWT_SECRET);
+  const headers = { Authorization: `Bearer ${customerToken}` };
+
+  const listResponse = await fetch(`${baseUrl}/api/notifications`, { headers });
+  assert.equal(listResponse.status, 200);
+  const list = await listResponse.json();
+  assert.equal(list.unreadCount, 1);
+  assert.deepEqual(list.notifications.map((notification) => notification.id), [customerNotificationId]);
+
+  const crossUserResponse = await fetch(`${baseUrl}/api/notifications/${adminNotificationId}/read`, {
+    method: "PATCH",
+    headers
+  });
+  assert.equal(crossUserResponse.status, 404);
+
+  const markResponse = await fetch(`${baseUrl}/api/notifications/${customerNotificationId}/read`, {
+    method: "PATCH",
+    headers
+  });
+  assert.equal(markResponse.status, 200);
+  assert.equal((await markResponse.json()).read, 1);
+
+  const secondNotificationId = Number(db.prepare(
+    "INSERT INTO notifications (user_id,title,message) VALUES (?,?,?)"
+  ).run(1, "Customer notice 2", "Another customer-only notification").lastInsertRowid);
+  const markAllResponse = await fetch(`${baseUrl}/api/notifications/read-all`, {
+    method: "PATCH",
+    headers
+  });
+  assert.equal(markAllResponse.status, 200);
+  assert.equal((await markAllResponse.json()).updated, 1);
+  assert.equal(db.prepare("SELECT read FROM notifications WHERE id=?").get(secondNotificationId).read, 1);
+  assert.equal(db.prepare("SELECT read FROM notifications WHERE id=?").get(adminNotificationId).read, 0);
+});
+
 test("protected route rejects invalid JWT", async () => {
   const response = await fetch(`${baseUrl}/api/users`, {
     headers: { Authorization: "Bearer invalid.token.value" }

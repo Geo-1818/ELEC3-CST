@@ -58,6 +58,12 @@ export function createOrdersController(db) {
           if (scopeKey) db.prepare("INSERT INTO idempotency_requests (scope_key,order_id) VALUES (?,?)").run(scopeKey, newOrderId);
           return newOrderId;
         });
+        orderEvents.emit("order:created", {
+          db,
+          orderId,
+          customerId: req.user.id,
+          supplierId: supplierIds[0]
+        });
         res.status(201).json(db.prepare("SELECT * FROM orders WHERE id=?").get(orderId));
       } catch (error) { next(error); }
     },
@@ -105,6 +111,9 @@ export function createOrdersController(db) {
       if (req.user.role === "supplier" && !["preparing", "ready"].includes(nextStatus)) {
         return next(forbidden());
       }
+      const previousRiderId = ["rejected", "cancelled"].includes(nextStatus)
+        ? db.prepare("SELECT personnel_id FROM deliveries WHERE order_id=?").get(id)?.personnel_id
+        : null;
       try {
         runTransaction(db, () => {
           let inventoryDeducted = Number(order.inventory_deducted) === 1;
@@ -128,7 +137,17 @@ export function createOrdersController(db) {
           }
         });
       } catch (error) { return next(error); }
-      orderEvents.emit("order:statusChanged", { db, orderId: id, customerId: order.customer_id, status: nextStatus });
+      orderEvents.emit("order:statusChanged", {
+        db,
+        orderId: id,
+        customerId: order.customer_id,
+        supplierId: order.supplier_id,
+        status: nextStatus,
+        actorRole: req.user.role
+      });
+      if (previousRiderId) {
+        orderEvents.emit("delivery:cancelled", { db, orderId: id, personnelId: previousRiderId });
+      }
       res.json(db.prepare("SELECT * FROM orders WHERE id=?").get(id));
     },
     remove(req, res, next) {

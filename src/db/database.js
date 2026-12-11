@@ -141,6 +141,7 @@ export function initializeSchema(db) {
     CREATE INDEX IF NOT EXISTS idx_orders_customer ON orders(customer_id);
     CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status);
     CREATE INDEX IF NOT EXISTS idx_inventory_quantity ON inventory(quantity);
+    CREATE INDEX IF NOT EXISTS idx_notifications_user_created ON notifications(user_id,created_at DESC,id DESC);
   `);
   const paymentColumns = db.prepare("PRAGMA table_info(payments)").all().map((column) => column.name);
   if (!paymentColumns.includes("payment_channel")) {
