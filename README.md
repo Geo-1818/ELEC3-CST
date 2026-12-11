@@ -22,8 +22,7 @@ Fish orders coordinated through scattered calls and messages are difficult to tr
 - Customer registration and login with JWT authentication and role-based authorization.
 - Supplier, category, product, inventory, and inventory-transaction management.
 - Fish products are grouped into freshwater, brackishwater, and saltwater categories.
-- Validated customer orders, role-scoped order lists, idempotency keys, and the sequential, role-authorized order status workflow, including receipt confirmation and admin proof verification.
-- Customer cancellation requests with admin approval/rejection, cancellation history, inventory restoration, and payment status kept unchanged.
+- Validated customer orders, role-scoped order lists, idempotency keys, and order status transitions.
 - Stock is deducted when an order is placed and returned if it is cancelled or rejected; supplier stock screens auto-refresh every three seconds.
 - Admin order confirmation and rider assignment, supplier preparation/readiness updates, and rider delivery tracking.
 - Admins can create supplier and delivery rider accounts from the Create Accounts page.
@@ -31,9 +30,7 @@ Fish orders coordinated through scattered calls and messages are difficult to tr
 - Catalog Buy Now lets customers set fish quantity and shipping fee and place a cash-on-delivery order to their saved address.
 - Xendit invoice requests and verified payment webhooks, configured for sandbox use.
 - Nominatim geocoding, OSRM route distance estimates, and Leaflet map display.
-- Persistent participant notifications, timestamped order status history, delivery proof records, and summary/CSV reports.
-- Independent payment status tracking (`pending`, `paid`, `failed`, `refunded`), customer-submitted proof, admin verification, and external refund recording.
-- Assigned delivery personnel can record cash-on-delivery collection after handoff; the payment update is audited and does not change order delivery status.
+- Database notifications for order status changes and summary/CSV reports.
 - Responsive web interface, architecture page, and AI-comparison page.
 
 Existing engineered-interface captures:
@@ -131,37 +128,22 @@ Base URL: `/api`. Unless noted as public, API requests require `Authorization: B
 | GET | `/api/inventory/:productId/transactions` | Stock transaction history | — | `[{"id":1,"product_id":1,"user_id":1,"type":"IN","quantity":5,"previous_quantity":33,"resulting_quantity":38,"note":"Restock","created_at":"2026-01-01 00:00:00"}]` | Admin/Supplier |
 | POST | `/api/orders` | Create an order | `{"items":[{"productId":1,"quantity":1}],"deliveryAddress":"Dagupan City","deliveryFee":60,"paymentMethod":"cash_on_delivery"}` (`paymentMethod` may be `cash_on_delivery` or `online`; defaults to `online`) | `{"id":25,"customer_id":41,"supplier_id":1,"status":"pending","delivery_address":"Dagupan City","latitude":null,"longitude":null,"subtotal":127,"delivery_fee":60,"total":187,"rejection_reason":null,"created_at":"<timestamp>","updated_at":"<timestamp>"}` | Customer |
 | GET | `/api/orders` | Role-filtered orders with delivery status | — | `[{"id":1,"customer_id":41,"supplier_id":1,"status":"pending","delivery_status":"pending","delivery_address":"Fictional Delivery Address 1, Dagupan City","latitude":null,"longitude":null,"subtotal":254,"delivery_fee":60,"total":314,"rejection_reason":null,"created_at":"<timestamp>","updated_at":"<timestamp>"}]` | Authenticated |
-| GET | `/api/orders/:id` | Order, payment, delivery, history, and proof details | — | Order detail with `history` and `proofs` arrays | Authorized |
-| PATCH | `/api/orders/:id/status` | Admin confirms pending orders after selecting an active Supplier for every fulfillment group; supplier advances assigned groups confirmed → preparing → ready | `{"status":"confirmed","supplierAssignments":[{"sourceSupplierId":1,"supplierId":5}]}`, `{"status":"preparing"}`, or `{"status":"ready"}` | Updated order | Admin/Supplier (action-scoped) |
-| GET | `/api/orders/cancellation-requests` | List pending cancellation requests | — | Request array | Admin |
-| POST | `/api/orders/:id/cancellation-request` | Customer requests cancellation with a reason | `{"reason":"Ordered by mistake"}` | 201 cancellation request | Owning Customer |
-| PATCH | `/api/orders/:id/cancellation-request` | Admin approves or rejects request | `{"decision":"approved","remarks":"..."}` | Decision and updated order | Admin |
-| POST | `/api/orders/:id/receipt-confirmation` | Customer confirms receipt or reports items not received | `{"received":true}` or `{"received":false}` | Confirmation result | Owning Customer |
+| GET | `/api/orders/:id` | Order details and items | — | `{"id":1,"customer_id":41,"supplier_id":1,"status":"pending","delivery_address":"Fictional Delivery Address 1, Dagupan City","latitude":null,"longitude":null,"subtotal":254,"delivery_fee":60,"total":314,"rejection_reason":null,"created_at":"<timestamp>","updated_at":"<timestamp>","items":[{"id":1,"order_id":1,"product_id":1,"quantity":2,"unit_price":127,"subtotal":254,"name":"Bangus 1"}]}` | Authenticated; customer/supplier scoped |
+| PATCH | `/api/orders/:id/status` | Admin confirms pending orders; suppliers advance confirmed orders through preparing to ready | `{"status":"confirmed"}`, `{"status":"preparing"}`, or `{"status":"ready"}` | Updated order | Admin/Supplier |
 | DELETE | `/api/orders/:id` | Delete eligible pending, rejected, or cancelled order | — | Empty body, `204` | Admin |
 | GET | `/api/deliveries` | List role-scoped deliveries | — | `[{"id":1,"order_id":1,"personnel_id":null,"status":"pending","distance_km":3,"estimated_minutes":16,"assigned_at":null,"delivered_at":null,"delivery_address":"Fictional Delivery Address 1, Dagupan City","order_status":"pending"}]` | Authenticated |
 | GET | `/api/deliveries/available-personnel` | List active riders without an active assignment | — | `[{"id":61,"name":"Delivery Personnel 1","phone":"0920..."}]` | Admin |
 | PATCH | `/api/deliveries/:orderId/assign` | Assign delivery personnel to an order ready for dispatch | `{"personnelId":61}` | Assigned delivery; order status becomes `assigned` | Admin |
-| PATCH | `/api/deliveries/:orderId/status` | Assigned rider confirms pickup or requests customer receipt confirmation | `{"status":"in_transit"}` or `{"status":"awaiting_receipt_confirmation"}` | Updated delivery and order status | Assigned Delivery |
-| POST | `/api/payments/:orderId/cash-collection` | Assigned rider records cash collected after handoff; order status remains independent | `{}` | Payment status becomes `paid` | Assigned Delivery |
-| POST | `/api/deliveries/:orderId/proof` | Submit a delivery photo data URL or proof description | `{"proof":"...","remarks":"..."}` | 201 submitted | Assigned Delivery |
-| POST | `/api/deliveries/:orderId/verify` | Admin verifies submitted proof and completes delivery | `{}` | Verification result | Admin |
-| GET | `/api/notifications` | List notifications and unread count for the signed-in user | — | `{unreadCount,notifications}` | Authenticated |
-| PATCH | `/api/notifications/:id/read` | Mark own notification as read | — | Empty body, `204` | Notification owner |
+| PATCH | `/api/deliveries/:orderId/status` | Assigned riders advance delivery; the owning customer may confirm receipt as delivered | `{"status":"in_transit"}` or `{"status":"delivered"}` | Updated delivery and order status | Assigned Delivery/owning Customer (delivered confirmation only) |
 | GET | `/api/payments/online/status` | Xendit configuration status | — | `{"provider":"Xendit","integrationStatus":"not_configured","mode":"sandbox","configured":false,"webhookConfigured":false}` | Admin |
 | GET | `/api/payments/online` | Paginate payment records | Query: `?page=1&limit=10` | `{"records":[{"id":1,"order_id":1,"provider":"xendit","provider_reference":"SIM-TEST-000001","amount":568,"currency":"PHP","status":"pending","checkout_url":null,"created_at":"2026-01-01 00:00:00","updated_at":"2026-01-01 00:00:00"}],"pagination":{"page":1,"limit":10,"total":24,"totalPages":3}}` | Admin |
-| GET | `/api/payments` | Payment monitoring records including customer, method, status, reference, and date | — | Payment record array | Admin |
-| GET | `/api/payments/verifications/pending` | List submitted payment proofs awaiting review | — | Verification request array | Admin |
-| POST | `/api/payments/:orderId/proof` | Customer submits payment proof (text or supported image data URL) | `{"proof":"..."}` | 201 verification request | Owning Customer |
-| POST | `/api/payments/:orderId/verify` | Admin approves/rejects payment proof; order status remains independent | `{"decision":"approved","remarks":"..."}` | Payment status | Admin |
-| POST | `/api/payments/:orderId/refund` | Record an externally processed refund | `{"refundReference":"..."}` | Payment marked `refunded` | Admin |
+| GET | `/api/payments` | List payment records | — | `[{"id":1,"order_id":1,"provider":"xendit","provider_reference":"SIM-TEST-000001","amount":568,"currency":"PHP","status":"pending","checkout_url":null,"created_at":"2026-01-01 00:00:00","updated_at":"2026-01-01 00:00:00"}]` | Admin |
 | POST | `/api/payments/:orderId/request` | Create or return the order's Xendit sandbox invoice | — | `{"reference":"FISH-1-abc123","providerReference":"FISH-1-abc123","amount":568,"currency":"PHP","status":"pending","checkoutUrl":"https://checkout.example.test/invoice","testMode":true}` | Admin/owning Customer |
 | POST | `/api/payments/webhook` | Verify and process provider payment status | `{"reference":"SIM-TEST-000001","status":"paid","amount":568}`; header `x-callback-token` | `{"received":true,"reference":"SIM-TEST-000001","status":"paid"}` | Provider token |
 | GET | `/api/reports/summary` | Summary counts and delivered revenue | — | `{"productCount":24,"orderCount":24,"deliveredRevenue":5000,"lowStockCount":0}` | Admin/Supplier |
 | GET | `/api/reports/orders.csv` | Download and save a role-scoped order CSV | — | `id,customer_id,supplier_id,status,delivery_address,subtotal,delivery_fee,total,created_at` | Admin/Supplier |
 | GET | `/api/external/geocode` | Geocode an address | Query: `?address=Dagupan%20City` | `{"latitude":16.043,"longitude":120.3333,"displayName":"Dagupan City, Pangasinan"}` | Authenticated |
 | POST | `/api/external/route` | Calculate route distance and time | `{"from":{"latitude":16.04,"longitude":120.33},"to":{"latitude":16.05,"longitude":120.34}}` | `{"distanceKm":3.2,"estimatedMinutes":12}` | Authenticated |
-
-Order statuses progress sequentially: `pending` → `confirmed` → `preparing` → `ready` → `assigned` → `in_transit` → `awaiting_receipt_confirmation` → `delivered`. Status history records the actor and timestamp. Delivery personnel may submit proof; only an admin may verify it as an alternative to customer receipt confirmation.
 
 ## 8. External APIs and payment proof
 
@@ -172,7 +154,7 @@ Order statuses progress sequentially: `pending` → `confirmed` → `preparing` 
 | Leaflet | [leafletjs.com](https://leafletjs.com/) | Display delivery location and map tiles in the browser | No key for the Leaflet library; tile service terms apply |
 | Xendit | [xendit.co](https://www.xendit.co/) | Create invoices and process test-mode payment callbacks | Xendit secret key and webhook token required |
 
-Set `XENDIT_MODE=sandbox` and use a Xendit development-mode secret key only. FishTrack refuses invoice creation unless the mode is `sandbox` and the key has Xendit's `xnd_development_` prefix. Checkout UI and API responses label payments as test mode; no real money should be processed. An invoice request calls Xendit's invoice API; payment status may be updated by a verified webhook or admin proof review. Payment status (`pending`, `paid`, `failed`, provider-reported `expired`, `refunded`) is separate from order/delivery status. Assigned delivery personnel can record cash-on-delivery collection after handoff. Refund processing is not integrated: the admin endpoint records a reference only after the external refund has succeeded. Do not use real card or secret values in screenshots. The app does not claim that a real checkout was completed until the team supplies evidence.
+Set `XENDIT_MODE=sandbox` and use a Xendit development-mode secret key only. FishTrack refuses invoice creation unless the mode is `sandbox` and the key has Xendit's `xnd_development_` prefix. Checkout UI and API responses label payments as test mode; no real money should be processed. An invoice request calls Xendit's invoice API; payment status is updated by the webhook after its callback token is checked. Do not use real card or secret values in screenshots. The app does not claim that a real checkout was completed until the team supplies evidence.
 
 ### Payment proof
 

@@ -28,9 +28,5 @@ describe("validateOrderItems", () => {
 describe("transitionOrder", () => {
   test("allows pending to confirmed", () => assert.equal(transitionOrder("pending", "confirmed"), "confirmed"));
   test("rejects illegal transition", () => assert.throws(() => transitionOrder("delivered", "cancelled"), /Cannot change/));
-  test("requires receipt confirmation before delivered", () => {
-    assert.equal(transitionOrder("in_transit", "awaiting_receipt_confirmation"), "awaiting_receipt_confirmation");
-    assert.equal(transitionOrder("awaiting_receipt_confirmation", "delivered"), "delivered");
-    assert.throws(() => transitionOrder("in_transit", "delivered"), /Cannot change/);
-  });
+  test("allows in-transit to delivered", () => assert.equal(transitionOrder("in_transit", "delivered"), "delivered"));
 });
