@@ -209,6 +209,12 @@ function renderAuth(mode) {
           <div class="auth-switch">${isRegister ? "Already have an account?" : "New to FishTrack?"}
             <button class="text-button" type="button" id="authSwitch">${isRegister ? "Sign in" : "Create account"}</button>
           </div>
+          ${isRegister ? "" : `
+            <nav class="auth-page-links" aria-label="Project information">
+              <a class="btn btn-secondary" href="/architecture">Architecture</a>
+              <a class="btn btn-secondary" href="/compare">AI Slop vs Engineering</a>
+            </nav>
+          `}
         </div>
       </section>
       <aside class="auth-aside">
