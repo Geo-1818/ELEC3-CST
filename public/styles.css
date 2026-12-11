@@ -431,9 +431,11 @@ tbody tr:hover td { background: #fbfcfb; }
 .product-card-buttons .btn { min-width: 0; padding-inline: 8px; }
 .buy-now-product { display: grid; gap: 4px; margin-bottom: 16px; }
 .buy-now-product strong { font-size: 15px; }
-.buy-now-product span, .buy-now-address span, .buy-now-payment span { color: var(--muted); font-size: 11px; }
-.buy-now-address, .buy-now-payment { display: grid; gap: 5px; margin-bottom: 14px; border: 1px solid var(--line); border-radius: 9px; background: rgba(255,255,255,.42); padding: 11px 12px; }
-.buy-now-address strong, .buy-now-payment strong { font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }
+.buy-now-product span, .buy-now-address span { color: var(--muted); font-size: 11px; }
+.buy-now-address { display: grid; gap: 5px; margin-bottom: 14px; border: 1px solid var(--line); border-radius: 9px; background: rgba(255,255,255,.42); padding: 11px 12px; }
+.buy-now-address strong { font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }
+.buy-now-payment-methods { margin-top: 16px; }
+.buy-now-channel-field { margin: 12px 0 0; }
 .buy-now-modal .field { margin-bottom: 12px; }
 .buy-now-modal .summary-row { margin: 9px 0; }
 .buy-now-modal #buyNowError:not(.form-alert) { display: none; }

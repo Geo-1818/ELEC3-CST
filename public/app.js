@@ -567,7 +567,27 @@ function openBuyNowModal(productId) {
         ${savedAddress
           ? `<div class="buy-now-address"><span>Delivery address</span><strong>${escapeHtml(savedAddress)}</strong></div>`
           : `<div class="field"><label for="buyNowAddress">Delivery address</label><textarea id="buyNowAddress" placeholder="House, street, city" required></textarea></div>`}
-        <div class="buy-now-payment"><span>Payment method</span><strong>Cash on delivery</strong></div>
+        <fieldset class="field payment-methods buy-now-payment-methods">
+          <legend>Payment method</legend>
+          <label class="payment-option">
+            <input type="radio" name="buyNowPaymentMethod" value="cash_on_delivery" checked>
+            <span><strong>Cash on delivery</strong><small>Pay the delivery person when your order arrives.</small></span>
+          </label>
+          <label class="payment-option">
+            <input type="radio" name="buyNowPaymentMethod" value="online">
+            <span><strong>Online payment</strong><small>Choose GCash, Maya, card, or bank transfer.</small></span>
+          </label>
+          <div class="field buy-now-channel-field" id="buyNowChannelField" hidden>
+            <label for="buyNowPaymentChannel">Online payment method</label>
+            <select id="buyNowPaymentChannel">
+              <option value="GCASH">GCash</option>
+              <option value="PAYMAYA">Maya</option>
+              <option value="CREDIT_CARD">Credit/debit card</option>
+              <option value="BANK_TRANSFER">Bank transfer</option>
+            </select>
+            <p class="payment-security-note"><strong>Test mode only:</strong> FishTrack accepts Xendit sandbox credentials only. No real money will be processed.</p>
+          </div>
+        </fieldset>
         <div id="buyNowSummary"></div>
         <div id="buyNowError" role="alert"></div>
         <div class="modal-actions"><button class="btn" id="confirmBuyNow" type="submit">Place order</button></div>
@@ -579,6 +599,8 @@ function openBuyNowModal(productId) {
   const summary = modal.querySelector("#buyNowSummary");
   const errorMessage = modal.querySelector("#buyNowError");
   const submitButton = modal.querySelector("#confirmBuyNow");
+  const paymentChannelField = modal.querySelector("#buyNowChannelField");
+  const paymentChannelSelect = modal.querySelector("#buyNowPaymentChannel");
   const idempotencyKey = crypto.randomUUID();
   const close = () => modal.remove();
   const updateSummary = () => {
@@ -596,11 +618,21 @@ function openBuyNowModal(productId) {
   modal.addEventListener("click", (event) => { if (event.target === modal) close(); });
   quantityInput.addEventListener("input", updateSummary);
   shippingInput.addEventListener("input", updateSummary);
+  modal.querySelectorAll('input[name="buyNowPaymentMethod"]').forEach((input) => {
+    input.addEventListener("change", () => {
+      const online = input.value === "online" && input.checked;
+      paymentChannelField.hidden = !online;
+      if (online && !paymentChannelSelect.value) paymentChannelSelect.value = "GCASH";
+      submitButton.textContent = online ? "Place order & pay" : "Place order";
+    });
+  });
   updateSummary();
   modal.querySelector("#buyNowForm").addEventListener("submit", async (event) => {
     event.preventDefault();
     const quantity = Number(quantityInput.value);
     const shippingFee = Number(shippingInput.value);
+    const paymentMethod = modal.querySelector('input[name="buyNowPaymentMethod"]:checked')?.value || "cash_on_delivery";
+    const paymentChannel = paymentMethod === "online" ? paymentChannelSelect.value : null;
     const address = savedAddress || String(modal.querySelector("#buyNowAddress")?.value || "").trim();
     if (!address) {
       errorMessage.className = "form-alert";
@@ -612,8 +644,13 @@ function openBuyNowModal(productId) {
       errorMessage.textContent = "Enter a valid quantity and shipping fee.";
       return;
     }
+    if (paymentMethod === "online" && !paymentChannel) {
+      errorMessage.className = "form-alert";
+      errorMessage.textContent = "Choose an online payment method to continue.";
+      return;
+    }
     submitButton.disabled = true;
-    submitButton.textContent = "Placing order...";
+    submitButton.textContent = paymentMethod === "online" ? "Starting checkout..." : "Placing order...";
     errorMessage.className = "";
     errorMessage.textContent = "";
     try {
@@ -623,10 +660,26 @@ function openBuyNowModal(productId) {
         body: JSON.stringify({
           deliveryAddress: address,
           deliveryFee: shippingFee,
-          paymentMethod: "cash_on_delivery",
+          paymentMethod,
           items: [{ productId: product.id, quantity }]
         })
       });
+      if (paymentMethod === "online") {
+        try {
+          const payment = await api(`/api/payments/${result.id}/request`, {
+            method: "POST",
+            body: JSON.stringify({ paymentChannel })
+          });
+          if (!payment.checkoutUrl) throw new Error("The payment provider did not return a checkout link.");
+          window.location.assign(payment.checkoutUrl);
+          return;
+        } catch (error) {
+          modal.remove();
+          location.hash = "#/orders";
+          toast(`Order #${result.id} was placed, but online checkout could not be started. Open order details to try again. ${error.message}`, "error");
+          return;
+        }
+      }
       modal.remove();
       toast(`Order #${result.id} placed. Pay by cash on delivery.`);
       location.hash = "#/orders";
@@ -634,7 +687,7 @@ function openBuyNowModal(productId) {
       errorMessage.className = "form-alert";
       errorMessage.textContent = error.message;
       submitButton.disabled = false;
-      submitButton.textContent = "Place order";
+      submitButton.textContent = paymentMethod === "online" ? "Place order & pay" : "Place order";
     }
   });
 }
