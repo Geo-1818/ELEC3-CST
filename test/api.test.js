@@ -699,6 +699,44 @@ test("invalid product payload returns 400", async () => {
   assert.equal((await response.json()).code, "VALIDATION_ERROR");
 });
 
+test("fish price outlook forecasts from delivered price history and validates the tide scenario", async () => {
+  const adminToken = jwt.sign({ id: 2, role: "admin" }, process.env.JWT_SECRET);
+  const headers = { Authorization: `Bearer ${adminToken}` };
+  const productId = Number(db.prepare(
+    "INSERT INTO products (supplier_id,category_id,name,price) VALUES (1,1,'Outlook Test Fish',150)"
+  ).run().lastInsertRowid);
+  const insertHistoricalOrder = db.prepare(`
+    INSERT INTO orders (customer_id,supplier_id,status,delivery_address,subtotal,total,created_at)
+    VALUES (1,1,'delivered','Historical Test Address',?,?,datetime('now',?))
+  `);
+  const insertHistoricalItem = db.prepare(
+    "INSERT INTO order_items (order_id,product_id,quantity,unit_price,subtotal) VALUES (?,?,1,?,?)"
+  );
+  for (const [price, age] of [[100, 45], [110, 10]]) {
+    const orderId = Number(insertHistoricalOrder.run(price, price, `-${age} days`).lastInsertRowid);
+    insertHistoricalItem.run(orderId, productId, price, price);
+  }
+
+  const response = await fetch(`${baseUrl}/api/reports/fish-price-outlook?highTideUplift=10`, { headers });
+  assert.equal(response.status, 200);
+  const outlook = await response.json();
+  const product = outlook.products.find((item) => item.id === productId);
+  assert.equal(outlook.highTideUplift, 10);
+  assert.equal(product.previousAvgPrice, 100);
+  assert.equal(product.recentAvgPrice, 110);
+  assert.equal(product.trendPercent, 10);
+  assert.equal(product.forecastPrice, 181.5);
+  assert.equal(product.observationCount, 2);
+
+  const invalidResponse = await fetch(`${baseUrl}/api/reports/fish-price-outlook?highTideUplift=51`, { headers });
+  assert.equal(invalidResponse.status, 400);
+  const customerToken = jwt.sign({ id: 1, role: "customer" }, process.env.JWT_SECRET);
+  const unauthorizedResponse = await fetch(`${baseUrl}/api/reports/fish-price-outlook`, {
+    headers: { Authorization: `Bearer ${customerToken}` }
+  });
+  assert.equal(unauthorizedResponse.status, 403);
+});
+
 test("order report downloads as CSV for an administrator", async () => {
   const adminToken = jwt.sign({ id: 2, role: "admin" }, process.env.JWT_SECRET);
   const response = await fetch(`${baseUrl}/api/reports/orders.csv`, {

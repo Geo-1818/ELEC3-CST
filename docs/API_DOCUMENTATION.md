@@ -44,6 +44,7 @@ Online invoice creation is sandbox-only. It requires `XENDIT_MODE=sandbox` and a
 | POST | `/api/payments/:orderId/request` | Create or return an online Xendit sandbox invoice | Optional `{paymentChannel}`: `GCASH`, `PAYMAYA`, `CREDIT_CARD`, or `BANK_TRANSFER` | 201 checkout (`testMode: true`) | Customer/Admin |
 | POST | `/api/payments/webhook` | Provider webhook | Provider event JSON | 200 received | Signature/token |
 | GET | `/api/reports/summary` | Summary report | None | 200 summary | Admin/Supplier |
+| GET | `/api/reports/fish-price-outlook` | Price trend and 30-day estimate for active fish listings, using delivered order prices from the prior 60 days and an optional high-tide scenario uplift (0–50%, defaults to 10%; not live tide data) | Optional `highTideUplift` query | 200 `{highTideUplift,forecastWindowDays,historyWindowDays,products}` | Admin/Supplier |
 | GET | `/api/reports/orders.csv` | Download and save a role-scoped order report | None | 200 `text/csv` attachment | Admin/Supplier |
 | GET | `/api/external/geocode` | Geocode address | `address` query | 200 coordinates | Authenticated |
 | POST | `/api/external/route` | Calculate route | `{from,to}` | 200 distance/time | Authenticated |

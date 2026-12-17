@@ -467,12 +467,35 @@ async function renderDashboard() {
   target.innerHTML = `
     <div class="page-head"><div><h1>Dashboard</h1><p>Overview of current seafood operations</p></div></div>
     <div id="dashboardMetrics" class="metric-grid"></div>
+    ${["customer", "supplier"].includes(state.user.role) ? `<div id="roleAnalytics"></div>` : ""}
+    ${["admin", "supplier"].includes(state.user.role) ? `
+      <section class="panel fish-price-panel">
+        <div class="panel-head fish-price-head">
+          <div><span class="analytics-eyebrow">MARKET INSIGHTS</span><h2>Fish price outlook</h2><p>Explore estimated prices using recent delivered sales.</p></div>
+          <label class="field fish-price-control" for="highTideUplift">High-tide impact scenario
+            <select id="highTideUplift" aria-label="High-tide impact scenario">
+              <option value="0">No uplift (0%)</option>
+              <option value="5">Low (5%)</option>
+              <option value="10" selected>Typical (10%)</option>
+              <option value="15">Elevated (15%)</option>
+              <option value="20">High (20%)</option>
+            </select>
+          </label>
+        </div>
+        <p class="fish-price-note">A 30-day estimate based on price changes in the last two 30-day periods. Tide impact is a what-if scenario, not live tide or weather data. Estimates with limited sales history are less reliable.</p>
+        <div id="fishPriceOutlook" class="fish-price-content"><div class="empty">Loading fish price outlook…</div></div>
+      </section>` : ""}
     <div class="panel-grid">
       <section class="panel"><div class="panel-head"><h2>Recent orders</h2></div><div id="recentOrders" class="table-wrap"></div></section>
       <section class="panel"><div class="panel-head"><h2>Low-stock alerts</h2></div><div id="lowStock"></div></section>
     </div>`;
   const metrics = document.querySelector("#dashboardMetrics");
   const recent = document.querySelector("#recentOrders");
+  if (["admin", "supplier"].includes(state.user.role)) {
+    const upliftControl = document.querySelector("#highTideUplift");
+    upliftControl.addEventListener("change", () => loadFishPriceOutlook(upliftControl.value));
+    loadFishPriceOutlook(upliftControl.value);
+  }
   setLoading(metrics, "Loading overview...");
 
   try {
@@ -480,21 +503,28 @@ async function renderDashboard() {
       const [orders, products] = await Promise.all([api("/api/orders"), api("/api/products")]);
       const active = orders.filter((order) => !["delivered", "cancelled", "rejected"].includes(order.status)).length;
       const delivered = orders.filter((order) => order.status === "delivered").length;
-      const pending = orders.filter((order) => order.status === "pending").length;
       const total = orders.reduce((sum, order) => sum + Number(order.total || 0), 0);
       metrics.innerHTML = metricCard("▤", orders.length, "Total orders") + metricCard("◈", active, "Active orders") + metricCard("✓", delivered, "Completed") + metricCard("₱", peso(total), "Order value");
+      document.querySelector("#roleAnalytics").innerHTML = renderOrderAnalytics(orders, "customer");
       recent.innerHTML = orderTable(orders.slice(0, 8));
       document.querySelector("#lowStock").innerHTML = `
         <div class="panel-body">${products.slice(0, 5).map((product) => `
           <div style="display:flex;justify-content:space-between;gap:10px;padding:8px 0;border-bottom:1px solid var(--line)">
             <strong>${escapeHtml(product.name)}</strong><span class="stock ${Number(product.quantity) <= Number(product.low_stock_threshold || 10) ? "low" : ""}">${product.quantity} ${escapeHtml(product.unit || "kg")}</span>
           </div>`).join("")}</div>`;
+    } else if (state.user.role === "supplier") {
+      const orders = await api("/api/orders");
+      metrics.hidden = true;
+      document.querySelector("#roleAnalytics").innerHTML = renderOrderAnalytics(orders, "supplier");
+      recent.innerHTML = orderTable(orders.slice(0, 8));
+      recent.closest(".panel-grid").classList.add("single-panel");
+      document.querySelector("#lowStock").closest(".panel").hidden = true;
     } else {
       const [summary, orders, inventory, users] = await Promise.all([
         api("/api/reports/summary"),
         api("/api/orders"),
         api("/api/inventory"),
-        state.user.role === "admin" ? api("/api/users") : Promise.resolve([])
+        api("/api/users")
       ]);
       const low = inventory.filter((item) => Number(item.low_stock)).length;
       metrics.innerHTML = metricCard("▦", summary.productCount, "Products")
@@ -518,6 +548,112 @@ async function renderDashboard() {
   } catch (error) {
     metrics.innerHTML = `<div class="form-alert">${escapeHtml(error.message)}</div>`;
   }
+}
+
+async function loadFishPriceOutlook(highTideUplift) {
+  const container = document.querySelector("#fishPriceOutlook");
+  if (!container) return;
+  container.innerHTML = `<div class="empty">Loading fish price outlook…</div>`;
+  try {
+    const outlook = await api(`/api/reports/fish-price-outlook?highTideUplift=${encodeURIComponent(highTideUplift)}`);
+    container.innerHTML = renderFishPriceOutlook(outlook);
+  } catch (error) {
+    container.innerHTML = `<div class="form-alert fish-price-error">${escapeHtml(error.message)}</div>`;
+  }
+}
+
+function renderFishPriceOutlook(outlook) {
+  if (!outlook.products.length) return `<div class="empty">No active fish listings to analyze.</div>`;
+  const withSales = outlook.products.filter((product) => product.recentAvgPrice !== null).length;
+  return `<div class="fish-price-grid">${outlook.products.map((product) => {
+      const maxPrice = Math.max(product.currentPrice, product.forecastPrice, product.recentAvgPrice || 0, 1);
+      const currentWidth = Math.min(100, (product.currentPrice / maxPrice) * 100);
+      const forecastWidth = Math.min(100, (product.forecastPrice / maxPrice) * 100);
+      const trend = product.trendPercent === null
+        ? `<span class="price-trend trend-unknown">Not enough history</span>`
+        : `<span class="price-trend ${product.trendPercent > 0 ? "trend-up" : product.trendPercent < 0 ? "trend-down" : "trend-steady"}">${product.trendPercent > 0 ? "↗" : product.trendPercent < 0 ? "↘" : "→"} ${product.trendPercent > 0 ? "+" : ""}${product.trendPercent.toFixed(1)}% recent trend</span>`;
+      return `<article class="price-card">
+        <div class="price-card-head">
+          <div><span class="price-category">${escapeHtml(product.category)}</span><h3>${escapeHtml(product.name)}</h3><small>Price per ${escapeHtml(product.unit)}</small></div>
+          <span class="price-confidence ${escapeHtml(product.confidence)}">${escapeHtml(product.confidence)} history</span>
+        </div>
+        <div class="price-card-values">
+          <div><span>Current listing</span><strong>${peso(product.currentPrice)}</strong></div>
+          <div><span>30-day estimate</span><strong class="price-estimate">${peso(product.forecastPrice)}</strong></div>
+        </div>
+        <div class="price-comparison" aria-label="Current listing and estimated price comparison">
+          <div><span>Current</span><span class="price-forecast-track"><span style="width:${currentWidth}%"></span></span></div>
+          <div><span>Estimate</span><span class="price-forecast-track forecast"><span style="width:${forecastWidth}%"></span></span></div>
+        </div>
+        <div class="price-card-foot">${trend}<span>${product.recentAvgPrice === null ? "No delivered sales in 30 days" : `Recent sale avg. ${peso(product.recentAvgPrice)}`}</span></div>
+        <small class="price-observations">${product.observationCount} delivered sale${product.observationCount === 1 ? "" : "s"} in 60 days · ${Number(outlook.highTideUplift).toFixed(0)}% tide scenario</small>
+      </article>`;
+    }).join("")}
+    <div class="fish-price-summary">
+      <strong>${withSales} of ${outlook.products.length} listings</strong> have recent delivered sales to inform the estimate.
+    </div>
+  </div>`;
+}
+
+function renderOrderAnalytics(orders, role) {
+  const deliveredOrders = orders.filter((order) => order.status === "delivered");
+  const deliveredRevenue = deliveredOrders.reduce((sum, order) => sum + Number(order.total || 0), 0);
+  const completedCount = deliveredOrders.length;
+  const activeOrders = orders.filter((order) => !["delivered", "cancelled", "rejected"].includes(order.status));
+  const customer = role === "customer";
+  const fulfilledBase = orders.filter((order) => !["cancelled", "rejected"].includes(order.status)).length;
+  const fulfillmentRate = fulfilledBase ? Math.round((completedCount / fulfilledBase) * 100) : 0;
+  const metrics = customer
+    ? [
+      ["Orders placed", orders.length, "All-time order count"],
+      ["Completed spend", peso(deliveredRevenue), "Delivered orders only"],
+      ["Average completed order", peso(completedCount ? deliveredRevenue / completedCount : 0), "Based on delivered orders"]
+    ]
+    : [
+      ["Delivered revenue", peso(deliveredRevenue), "Completed orders only"],
+      ["Orders in progress", activeOrders.length, "Awaiting completion"],
+      ["Fulfillment rate", `${fulfillmentRate}%`, "Delivered, excluding cancelled"]
+    ];
+  const now = new Date();
+  const months = Array.from({ length: 6 }, (_, index) => {
+    const date = new Date(now.getFullYear(), now.getMonth() - (5 - index), 1);
+    const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
+    return { key, label: date.toLocaleDateString("en", { month: "short" }), value: 0 };
+  });
+  const monthlyValues = new Map(months.map((month) => [month.key, month]));
+  for (const order of deliveredOrders) {
+    const month = monthlyValues.get(String(order.created_at || "").slice(0, 7));
+    if (month) month.value += Number(order.total || 0);
+  }
+  const maxMonthValue = Math.max(...months.map((month) => month.value), 1);
+  const statusCounts = new Map();
+  for (const order of orders) statusCounts.set(order.status, (statusCounts.get(order.status) || 0) + 1);
+  const statusBars = [...statusCounts.entries()].sort((a, b) => b[1] - a[1]).map(([status, count]) => `
+    <div class="status-bar-row">
+      <span>${escapeHtml(statusLabel(status))}</span><div class="status-bar-track"><span class="status-bar-fill ${escapeHtml(status)}" style="width:${Math.max(8, (count / Math.max(orders.length, 1)) * 100)}%"></span></div><strong>${count}</strong>
+    </div>`).join("");
+  return `<section class="analytics-section" aria-labelledby="roleAnalyticsTitle">
+    <div class="analytics-heading">
+      <div><span class="analytics-eyebrow">${customer ? "YOUR ACTIVITY" : "BUSINESS PERFORMANCE"}</span><h2 id="roleAnalyticsTitle">${customer ? "Your order insights" : "Sales and fulfillment"}</h2>
+        <p>${customer ? "A quick view of your orders and completed purchases." : "Track completed sales and the current order pipeline."}</p></div>
+      <span class="analytics-period">Last 6 months</span>
+    </div>
+    <div class="analytics-metrics">${metrics.map(([label, value, note]) => `
+      <article class="analytics-metric"><span>${escapeHtml(label)}</span><strong>${escapeHtml(value)}</strong><small>${escapeHtml(note)}</small></article>`).join("")}
+    </div>
+    <div class="analytics-charts">
+      <article class="analytics-card">
+        <div class="analytics-card-head"><div><h3>${customer ? "Spending" : "Delivered revenue"} by month</h3><p>Completed orders only</p></div><span class="analytics-card-icon">▥</span></div>
+        <div class="monthly-chart" role="img" aria-label="${customer ? "Spending" : "Delivered revenue"} by month for the last six months">
+          ${months.map((month) => `<div class="monthly-column"><strong>${month.value ? peso(month.value) : "—"}</strong><div class="monthly-bar-track"><span style="height:${month.value ? Math.max(8, (month.value / maxMonthValue) * 100) : 2}%"></span></div><small>${month.label}</small></div>`).join("")}
+        </div>
+      </article>
+      <article class="analytics-card">
+        <div class="analytics-card-head"><div><h3>Order status</h3><p>${orders.length} total ${orders.length === 1 ? "order" : "orders"}</p></div><span class="analytics-card-icon">◷</span></div>
+        ${statusBars ? `<div class="status-bars">${statusBars}</div>` : `<div class="analytics-empty">Place an order to see your status breakdown.</div>`}
+      </article>
+    </div>
+  </section>`;
 }
 
 function orderTable(orders) {

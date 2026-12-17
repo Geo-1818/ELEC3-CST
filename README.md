@@ -28,6 +28,7 @@ Fish orders coordinated through scattered calls and messages are difficult to tr
 - Admins can create supplier and delivery rider accounts from the Create Accounts page.
 - Customer checkout with cash on delivery or online payment through a Xendit-hosted checkout (for example, GCash, Maya, or card when enabled).
 - Catalog Buy Now lets customers set fish quantity and shipping fee and place a cash-on-delivery order to their saved address.
+- Customer dashboards summarize personal completed spend and order activity; supplier dashboards show scoped sales, fulfillment, and a 30-day fish-price outlook.
 - Xendit invoice requests and verified payment webhooks, configured for sandbox use.
 - Nominatim geocoding, OSRM route distance estimates, and Leaflet map display.
 - Database notifications for order status changes and summary/CSV reports.

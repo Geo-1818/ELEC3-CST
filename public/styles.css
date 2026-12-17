@@ -297,6 +297,7 @@ a { color: inherit; }
 .page-head p { margin: 0; color: var(--muted); font-size: 13px; }
 
 .metric-grid { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 14px; margin-bottom: 16px; }
+.metric-grid[hidden] { display: none; }
 .metric-card {
   display: flex;
   align-items: center;
@@ -324,6 +325,78 @@ a { color: inherit; }
 .metric-card span { display: block; margin-top: 6px; color: var(--muted); font-size: 11px; font-weight: 700; }
 
 .panel-grid { display: grid; grid-template-columns: minmax(0,1.55fr) minmax(280px,.75fr); gap: 16px; }
+.panel-grid.single-panel { grid-template-columns: 1fr; }
+.analytics-section, .fish-price-panel { margin-bottom: 16px; overflow: hidden; border: 1px solid rgba(255,255,255,.82); border-radius: 15px; background: rgba(255,255,255,.64); box-shadow: 0 12px 32px rgba(38,76,57,.07), inset 0 1px 0 rgba(255,255,255,.8); }
+.analytics-section { padding: 21px; }
+.analytics-heading, .fish-price-head { display: flex; align-items: center; justify-content: space-between; gap: 18px; }
+.analytics-heading { margin-bottom: 17px; }
+.analytics-heading h2, .fish-price-head h2 { margin: 3px 0 5px; font-size: 18px; letter-spacing: -.025em; }
+.analytics-heading p, .fish-price-head p, .fish-price-note { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.analytics-eyebrow { color: var(--primary); font-size: 9px; font-weight: 900; letter-spacing: .13em; }
+.analytics-period { border: 1px solid #dfeae3; border-radius: 999px; background: #f7faf8; color: #60736a; padding: 7px 10px; font-size: 10px; font-weight: 800; white-space: nowrap; }
+.analytics-metrics { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 11px; margin-bottom: 13px; }
+.analytics-metric { min-width: 0; border: 1px solid #e8efe9; border-radius: 11px; background: linear-gradient(145deg,#fff,#f8fbf9); padding: 13px 15px; }
+.analytics-metric > span, .analytics-metric small { display: block; color: var(--muted); font-size: 10px; }
+.analytics-metric strong { display: block; overflow: hidden; margin: 7px 0 5px; color: var(--ink); font-size: clamp(16px,2vw,21px); letter-spacing: -.03em; text-overflow: ellipsis; white-space: nowrap; }
+.analytics-metric small { font-size: 9px; }
+.analytics-charts { display: grid; grid-template-columns: minmax(0,1.25fr) minmax(250px,.75fr); gap: 12px; }
+.analytics-card { min-width: 0; border: 1px solid #e8efe9; border-radius: 11px; background: rgba(255,255,255,.76); padding: 15px; }
+.analytics-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.analytics-card-head h3 { margin: 0; font-size: 12px; }
+.analytics-card-head p { margin: 4px 0 0; color: var(--muted); font-size: 10px; }
+.analytics-card-icon { display: grid; width: 30px; height: 30px; place-items: center; border-radius: 9px; background: var(--primary-soft); color: var(--primary); }
+.monthly-chart { display: grid; height: 145px; grid-template-columns: repeat(6,minmax(0,1fr)); align-items: end; gap: 8px; padding-top: 16px; }
+.monthly-column { display: grid; height: 100%; min-width: 0; grid-template-rows: 18px minmax(0,1fr) 16px; justify-items: center; gap: 5px; }
+.monthly-column strong { max-width: 100%; overflow: hidden; color: #64746c; font-size: 8px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
+.monthly-column small { color: var(--muted); font-size: 9px; }
+.monthly-bar-track { display: flex; width: 100%; height: 100%; align-items: flex-end; justify-content: center; border-bottom: 1px solid #e7eee9; background: linear-gradient(to top,rgba(235,243,238,.5),transparent 80%); }
+.monthly-bar-track span { width: min(28px,70%); min-height: 2px; border-radius: 5px 5px 2px 2px; background: linear-gradient(180deg,#70b390,var(--primary)); box-shadow: 0 3px 8px rgba(31,116,88,.13); }
+.status-bars { display: grid; gap: 12px; padding-top: 16px; }
+.status-bar-row { display: grid; grid-template-columns: 76px minmax(0,1fr) 22px; align-items: center; gap: 8px; color: #63746b; font-size: 10px; }
+.status-bar-row strong { color: var(--ink); font-size: 10px; text-align: right; }
+.status-bar-track { height: 7px; overflow: hidden; border-radius: 99px; background: #edf2ee; }
+.status-bar-fill { display: block; height: 100%; min-width: 6px; border-radius: inherit; background: #7bb494; }
+.status-bar-fill.delivered { background: #32845f; }
+.status-bar-fill.pending, .status-bar-fill.assigned { background: #d3a24e; }
+.status-bar-fill.cancelled, .status-bar-fill.rejected { background: #c77b72; }
+.status-bar-fill.in_transit, .status-bar-fill.picked_up { background: #648ac0; }
+.analytics-empty { padding: 32px 8px; color: var(--muted); font-size: 11px; text-align: center; }
+.fish-price-panel { padding-bottom: 17px; }
+.fish-price-head { align-items: flex-end; padding: 20px 21px 14px; }
+.fish-price-control { width: 190px; flex: 0 0 auto; margin: 0; }
+.fish-price-control label { margin-bottom: 6px; }
+.fish-price-control select { min-height: 38px; padding: 7px 10px; font-size: 12px; }
+.fish-price-note { padding: 0 21px 14px; }
+.fish-price-content { padding: 0 21px; }
+.fish-price-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(265px,1fr)); gap: 11px; }
+.price-card { min-width: 0; border: 1px solid #e6eee8; border-radius: 12px; background: linear-gradient(150deg,#fff,#f8fbf9); padding: 14px; }
+.price-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.price-category { color: var(--primary); font-size: 9px; font-weight: 900; letter-spacing: .08em; text-transform: uppercase; }
+.price-card h3 { margin: 4px 0 2px; font-size: 14px; }
+.price-card-head small, .price-observations { color: var(--muted); font-size: 9px; }
+.price-card-values { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; margin: 15px 0 12px; }
+.price-card-values > div { min-width: 0; border-radius: 9px; background: #f3f7f4; padding: 9px; }
+.price-card-values span, .price-card-values strong { display: block; }
+.price-card-values span { margin-bottom: 5px; color: var(--muted); font-size: 9px; }
+.price-card-values strong { overflow: hidden; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
+.price-card-values .price-estimate { color: var(--primary); }
+.price-comparison { display: grid; gap: 6px; }
+.price-comparison > div { display: grid; grid-template-columns: 54px minmax(0,1fr); align-items: center; gap: 8px; color: var(--muted); font-size: 9px; }
+.price-forecast-track { display: block; height: 6px; overflow: hidden; border-radius: 6px; background: #e7eee9; }
+.price-forecast-track span { display: block; height: 100%; border-radius: inherit; background: #8dbfa0; }
+.price-forecast-track.forecast span { background: linear-gradient(90deg,#63a67d,var(--primary)); }
+.price-card-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 5px; margin-top: 12px; color: var(--muted); font-size: 9px; }
+.price-trend { font-weight: 800; }
+.trend-up { color: #258354; }
+.trend-down { color: #b34c47; }
+.trend-steady, .trend-unknown { color: #7a6a44; }
+.price-observations { display: block; margin-top: 8px; }
+.fish-price-summary { grid-column: 1 / -1; border-radius: 9px; background: #f1f7f3; color: #60736a; padding: 10px 12px; font-size: 10px; }
+.fish-price-summary strong { color: var(--ink); }
+.price-confidence { display: inline-block; border-radius: 20px; padding: 4px 7px; background: #f4eee0; color: #80621f; font-size: 10px; font-weight: 800; text-transform: capitalize; }
+.price-confidence.moderate { background: #e9f1e8; color: #53744f; }
+.price-confidence.high { background: #e0f0e7; color: #237247; }
+.fish-price-error { margin: 12px; }
 .account-creation-layout { grid-template-columns: minmax(0,1.35fr) minmax(250px,.65fr); align-items: start; }
 .account-creation-help .panel-body { color: var(--muted); font-size: 13px; line-height: 1.65; }
 .account-creation-help p { margin: 0 0 14px; }
@@ -538,6 +611,9 @@ tbody tr:hover td { background: #fbfcfb; }
   .mobile-menu { display: inline-grid; place-items: center; width: 38px; height: 38px; border: 1px solid var(--line); border-radius: 9px; background: #fff; color: var(--ink); }
   .topbar-title { display: none; }
   .panel-grid, .cart-layout { grid-template-columns: 1fr; }
+  .analytics-charts { grid-template-columns: 1fr; }
+  .fish-price-head { align-items: stretch; flex-direction: column; }
+  .fish-price-control { width: 100%; }
   .product-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
 }
 
@@ -553,6 +629,17 @@ tbody tr:hover td { background: #fbfcfb; }
   .metric-card { min-height: 94px; padding: 12px; gap: 9px; }
   .metric-icon { width: 38px; height: 38px; }
   .metric-card strong { font-size: 19px; }
+  .analytics-section { padding: 15px; }
+  .analytics-heading { align-items: flex-start; }
+  .analytics-period { padding: 6px 8px; font-size: 9px; }
+  .analytics-metrics { grid-template-columns: 1fr; gap: 8px; }
+  .analytics-metric { padding: 10px 12px; }
+  .analytics-metric strong { margin: 4px 0; font-size: 18px; }
+  .monthly-chart { gap: 4px; }
+  .monthly-column strong { font-size: 7px; }
+  .fish-price-head { padding: 16px 15px 12px; }
+  .fish-price-note { padding: 0 15px 12px; }
+  .fish-price-content { padding: 0 15px; }
   .toolbar { flex-direction: column; }
   .search { max-width: none; }
   .product-grid { grid-template-columns: 1fr; }
