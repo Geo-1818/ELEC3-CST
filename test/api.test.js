@@ -502,6 +502,18 @@ test("architecture routes return 200", async () => {
   assert.equal(trailing.status, 200);
 });
 
+test("XML sitemap lists public application pages", async () => {
+  const response = await fetch(`${baseUrl}/sitemap.xml`);
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get("content-type"), /^application\/xml/);
+  const body = await response.text();
+  assert.match(body, /^<\?xml version="1\.0" encoding="UTF-8"\?>/);
+  assert.match(body, /<urlset xmlns="http:\/\/www\.sitemaps\.org\/schemas\/sitemap\/0\.9">/);
+  assert.match(body, new RegExp(`<loc>${baseUrl.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/</loc>`));
+  assert.match(body, /\/architecture<\/loc>/);
+  assert.match(body, /\/compare<\/loc>/);
+});
+
 test("comparison route and screenshot references are available", async () => {
   const response = await fetch(`${baseUrl}/compare`);
   assert.equal(response.status, 200);
