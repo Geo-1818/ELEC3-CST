@@ -15,8 +15,7 @@ export function createMapTilesRouter() {
       return next(new HttpError(400, "Invalid map tile coordinates", "VALIDATION_ERROR"));
     }
 
-    const url = new URL(`https://basemaps.cartocdn.com/rastertiles/voyager/${z}/${x}/${y}.png`);
-    if (process.env.CARTO_API_KEY) url.searchParams.set("apikey", process.env.CARTO_API_KEY);
+    const url = new URL(`https://tile.openstreetmap.org/${z}/${x}/${y}.png`);
 
     try {
       const response = await fetch(url, {

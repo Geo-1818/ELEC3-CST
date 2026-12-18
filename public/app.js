@@ -1763,17 +1763,14 @@ async function showDeliveryMap(delivery) {
     if (!coordinates && delivery.delivery_address) {
       coordinates = await api(`/api/external/geocode?address=${encodeURIComponent(delivery.delivery_address)}`).catch(() => null);
     }
-    if (!coordinates) {
-      mapContainer.className = "map-placeholder";
-      mapContainer.innerHTML = `<div><strong>Location unavailable</strong><br><span>${escapeHtml(delivery.delivery_address || "Address unavailable")}</span></div>`;
-      return;
-    }
+    const approximateLocation = !coordinates;
+    coordinates ||= { latitude: 16.0439, longitude: 120.3333 };
     window.currentDeliveryMap?.remove();
     const leafletMap = window.L.map(mapContainer).setView([coordinates.latitude, coordinates.longitude], 13);
     window.currentDeliveryMap = leafletMap;
-    const cartoTiles = window.L.tileLayer("/api/map-tiles/{z}/{x}/{y}.png", {
+    const cartoTiles = window.L.tileLayer("/api/map-tiles/{z}/{x}/{y}.png?v=2", {
       maxZoom: 20,
-      attribution: "&copy; OpenStreetMap contributors &copy; CARTO"
+      attribution: "&copy; OpenStreetMap contributors"
     }).addTo(leafletMap);
     cartoTiles.on("tileerror", () => {
       if (!leafletMap.hasLayer(cartoTiles)) return;
@@ -1785,7 +1782,7 @@ async function showDeliveryMap(delivery) {
     });
     const points = [];
     const destination = window.L.marker([coordinates.latitude, coordinates.longitude], { title: "Customer destination" }).addTo(leafletMap)
-      .bindPopup(`<strong>Customer destination</strong><br>${escapeHtml(delivery.delivery_address || "")}`);
+      .bindPopup(`<strong>${approximateLocation ? "Approximate delivery area" : "Customer destination"}</strong><br>${escapeHtml(delivery.delivery_address || "")}`);
     points.push([coordinates.latitude, coordinates.longitude]);
 
     if (delivery.supplier_address) {
