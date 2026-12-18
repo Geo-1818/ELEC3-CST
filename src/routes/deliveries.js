@@ -9,5 +9,6 @@ export function createDeliveriesRouter(db) {
   router.get("/available-personnel", authenticate, authorize("admin"), controller.availablePersonnel);
   router.patch("/:orderId/assign", authenticate, authorize("admin"), controller.assign);
   router.patch("/:orderId/status", authenticate, authorize("delivery", "customer"), controller.updateStatus);
+  router.patch("/:orderId/location", authenticate, authorize("delivery"), controller.updateLocation);
   return router;
 }

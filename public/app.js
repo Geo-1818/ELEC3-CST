@@ -12,7 +12,10 @@ const state = {
   category: "all",
   search: "",
   stopStockRefresh: null,
-  notificationTimer: null
+  notificationTimer: null,
+  deliveryTimer: null,
+  deliveryLocationWatch: null,
+  deliveryLocationOrderId: null
 };
 
 const icons = {
@@ -27,6 +30,19 @@ function escapeHtml(value) {
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;")
     .replaceAll("'", "&#039;");
+}
+
+function stopDeliveryRefresh() {
+  if (state.deliveryTimer) clearInterval(state.deliveryTimer);
+  state.deliveryTimer = null;
+}
+
+function stopDeliveryWatch() {
+  if (state.deliveryLocationWatch !== null && navigator.geolocation) {
+    navigator.geolocation.clearWatch(state.deliveryLocationWatch);
+  }
+  state.deliveryLocationWatch = null;
+  state.deliveryLocationOrderId = null;
 }
 
 function peso(value) {
@@ -344,7 +360,7 @@ function navItems() {
   const items = [{ id: "dashboard", label: "Dashboard", icon: icons.dashboard }];
   items.push({ id: "catalog", label: "Fish Catalog", icon: icons.catalog });
   if (role === "customer") {
-    items.push({ id: "orders", label: "My Orders", icon: icons.orders }, { id: "cart", label: "Cart", icon: "▣" });
+    items.push({ id: "orders", label: "My Orders", icon: icons.orders }, { id: "deliveries", label: "Track Delivery", icon: icons.deliveries }, { id: "cart", label: "Cart", icon: "▣" });
   } else {
     items.push({ id: "orders", label: "Orders", icon: icons.orders });
   }
@@ -485,6 +501,11 @@ async function renderDashboard() {
         <p class="fish-price-note">A 30-day estimate based on price changes in the last two 30-day periods. Tide impact is a what-if scenario, not live tide or weather data. Estimates with limited sales history are less reliable.</p>
         <div id="fishPriceOutlook" class="fish-price-content"><div class="empty">Loading fish price outlook…</div></div>
       </section>` : ""}
+    ${["admin", "supplier"].includes(state.user.role) ? `
+      <section class="panel harvest-panel">
+        <div class="panel-head"><div><span class="analytics-eyebrow">HARVEST MONITOR</span><h2>Monthly harvest and catch seasons</h2><p>See the top catch each month and when difficult fishing raises market prices.</p></div></div>
+        <div id="harvestSeason" class="harvest-content"><div class="empty">Loading harvest records…</div></div>
+      </section>` : ""}
     <div class="panel-grid">
       <section class="panel"><div class="panel-head"><h2>Recent orders</h2></div><div id="recentOrders" class="table-wrap"></div></section>
       <section class="panel"><div class="panel-head"><h2>Low-stock alerts</h2></div><div id="lowStock"></div></section>
@@ -495,6 +516,7 @@ async function renderDashboard() {
     const upliftControl = document.querySelector("#highTideUplift");
     upliftControl.addEventListener("change", () => loadFishPriceOutlook(upliftControl.value));
     loadFishPriceOutlook(upliftControl.value);
+    loadHarvestSeason();
   }
   setLoading(metrics, "Loading overview...");
 
@@ -548,6 +570,40 @@ async function renderDashboard() {
   } catch (error) {
     metrics.innerHTML = `<div class="form-alert">${escapeHtml(error.message)}</div>`;
   }
+}
+
+async function loadHarvestSeason() {
+  const container = document.querySelector("#harvestSeason");
+  if (!container) return;
+  try {
+    const report = await api("/api/reports/harvest-and-season");
+    container.innerHTML = renderHarvestSeason(report);
+  } catch (error) {
+    container.innerHTML = `<div class="form-alert">${escapeHtml(error.message)}</div>`;
+  }
+}
+
+function renderHarvestSeason(report) {
+  if (!report.monthly.length) return `<div class="empty">No harvest records are available yet.</div>`;
+  const difficult = report.difficultSeason;
+  const seasonCards = report.seasons.map((season) => `
+    <article class="season-card ${difficult?.name === season.name ? "difficult" : ""}">
+      <span>${escapeHtml(season.name)}</span>
+      <strong>${season.averageDifficulty === null ? "No data" : `${season.averageDifficulty.toFixed(1)} / 5 difficulty`}</strong>
+      <small>${season.totalQuantity} kg recorded · ${season.averagePrice === null ? "No price data" : `${peso(season.averagePrice)} average`}</small>
+    </article>`).join("");
+  const difficultNote = difficult
+    ? `<div class="season-insight"><strong>${escapeHtml(difficult.name)} is the hardest season to catch fish.</strong><span>Average catch difficulty is ${difficult.averageDifficulty.toFixed(1)} / 5${difficult.priceIncreasePercent === null ? "" : `, with ${difficult.priceIncreasePercent.toFixed(1)}% higher average prices than the easier season`}.</span></div>`
+    : "";
+  return `
+    <div class="season-grid">${seasonCards}</div>
+    ${difficultNote}
+    <div class="harvest-table-wrap">
+      <table><thead><tr><th>Month</th><th>Most harvested fish</th><th>Quantity</th><th>Catch difficulty</th><th>Average price</th></tr></thead><tbody>
+        ${report.monthly.map((month) => `
+          <tr><td><strong>${escapeHtml(month.label)}</strong></td><td>${escapeHtml(month.topFish || "No data")}</td><td>${month.quantity} ${escapeHtml(month.unit || "kg")}</td><td>${month.averageDifficulty === null ? "—" : `${month.averageDifficulty.toFixed(1)} / 5`}</td><td>${month.averagePrice === null ? "—" : peso(month.averagePrice)}</td></tr>`).join("")}
+      </tbody></table>
+    </div>`;
 }
 
 async function loadFishPriceOutlook(highTideUplift) {
@@ -1485,17 +1541,29 @@ async function deleteProduct(productId) {
 }
 
 async function renderDeliveries() {
-  if (!["admin", "supplier", "delivery"].includes(state.user.role)) return location.hash = "#/dashboard";
+  if (!["admin", "supplier", "delivery", "customer"].includes(state.user.role)) return location.hash = "#/dashboard";
   const target = renderShell("Deliveries");
+  const customerTracking = state.user.role === "customer";
   target.innerHTML = `
-    <div class="page-head"><div><h1>Deliveries</h1><p>View delivery addresses, route details and fulfillment status</p></div></div>
+    <div class="page-head"><div><h1>${customerTracking ? "Track my delivery" : "Deliveries"}</h1><p>${customerTracking ? "Follow your rider from the supplier to your delivery address" : "View delivery addresses, route details and fulfillment status"}</p></div></div>
     <div class="panel-grid">
       <section class="panel"><div class="panel-head"><h2>Delivery records</h2></div><div id="deliveryTable" class="table-wrap"><div class="loading"><div class="spinner"></div></div></div></section>
-      <section class="panel"><div class="panel-head"><h2>Delivery location</h2></div><div class="panel-body"><div id="deliveryMap" class="map-placeholder">Select a delivery to view its location details.</div></div></section>
+      <section class="panel"><div class="panel-head"><h2>${customerTracking ? "Live rider location" : "Delivery location"}</h2></div><div class="panel-body"><div id="deliveryMap" class="map-placeholder">Select a delivery to view its location details.</div><div id="deliveryTrackingStatus" class="tracking-status" hidden></div></div></section>
     </div>`;
   try {
     window.currentDeliveries = await api("/api/deliveries");
     renderDeliveryTable();
+    if (customerTracking) {
+      state.deliveryTimer = setInterval(async () => {
+        try {
+          window.currentDeliveries = await api("/api/deliveries");
+          renderDeliveryTable();
+        } catch (error) {
+          stopDeliveryRefresh();
+          toast(`Live tracking stopped: ${error.message}`, "error");
+        }
+      }, 10000);
+    }
   } catch (error) {
     document.querySelector("#deliveryTable").innerHTML = `<div class="form-alert">${escapeHtml(error.message)}</div>`;
   }
@@ -1526,7 +1594,7 @@ function renderDeliveryTable() {
           : canAssign
             ? "Awaiting dispatch readiness"
           : "Unassigned"}</td><td>${delivery.distance_km ? `${delivery.distance_km} km` : "—"}</td><td>${delivery.estimated_minutes ? `${delivery.estimated_minutes} min` : "—"}</td>
-        <td>${riderAction ? `<button class="btn btn-small" data-delivery-next-status="${riderAction.status}" data-delivery-order="${delivery.order_id}" data-delivery-action-label="${riderAction.label}" type="button">${riderAction.label}</button>` : "—"}</td></tr>`;
+        <td>${riderAction ? `<div class="delivery-actions"><button class="btn btn-small" data-delivery-next-status="${riderAction.status}" data-delivery-order="${delivery.order_id}" data-delivery-action-label="${riderAction.label}" type="button">${riderAction.label}</button>${["assigned", "picked_up", "in_transit"].includes(delivery.status) ? `<button class="btn btn-secondary btn-small" data-share-location="${delivery.order_id}" type="button">${state.deliveryLocationWatch !== null && state.deliveryLocationOrderId === delivery.order_id ? "Stop sharing" : "Share live location"}</button>` : ""}</div>` : "—"}</td></tr>`;
     }).join("")}
   </tbody></table>`;
   container.querySelectorAll("[data-select-delivery]").forEach((row) => {
@@ -1549,6 +1617,7 @@ function renderDeliveryTable() {
           method: "PATCH",
           body: JSON.stringify({ status: deliveryNextStatus })
         });
+        if (deliveryNextStatus === "delivered") stopDeliveryWatch();
         toast(`Order #${deliveryOrder}: ${deliveryActionLabel.toLowerCase()} confirmed.`);
         button.textContent = "Updated";
         try {
@@ -1562,6 +1631,52 @@ function renderDeliveryTable() {
         button.disabled = false;
         button.textContent = deliveryActionLabel;
       }
+    });
+  });
+  container.querySelectorAll("[data-share-location]").forEach((button) => {
+    button.addEventListener("click", async (event) => {
+      event.stopPropagation();
+      if (!navigator.geolocation) {
+        toast("Location sharing is not supported by this browser.", "error");
+        return;
+      }
+      const orderId = Number(button.dataset.shareLocation);
+      if (state.deliveryLocationWatch !== null && state.deliveryLocationOrderId === orderId) {
+        stopDeliveryWatch();
+        button.textContent = "Share live location";
+        toast("Live location sharing stopped.");
+        return;
+      }
+      stopDeliveryWatch();
+      button.disabled = true;
+      button.textContent = "Starting...";
+      let lastUpdateAt = 0;
+      const updateLocation = async ({ coords }) => {
+        try {
+          const now = Date.now();
+          if (now - lastUpdateAt < 5000) return;
+          lastUpdateAt = now;
+          await api(`/api/deliveries/${orderId}/location`, {
+            method: "PATCH",
+            body: JSON.stringify({ latitude: coords.latitude, longitude: coords.longitude })
+          });
+          button.textContent = "Stop sharing";
+          button.disabled = false;
+        } catch (error) {
+          toast(error.message, "error");
+          button.disabled = false;
+          button.textContent = "Share live location";
+        }
+      };
+      state.deliveryLocationOrderId = orderId;
+      state.deliveryLocationWatch = navigator.geolocation.watchPosition(updateLocation, (error) => {
+        toast(`Could not get location: ${error.message}`, "error");
+        stopDeliveryWatch();
+        button.disabled = false;
+        button.textContent = "Share live location";
+      }, { enableHighAccuracy: true, maximumAge: 5000, timeout: 10000 });
+      button.disabled = false;
+      button.textContent = "Stop sharing";
     });
   });
   showDeliveryMap(deliveries[0]);
@@ -1630,6 +1745,8 @@ async function openAvailablePersonnelModal(orderId, onAssigned) {
 async function showDeliveryMap(delivery) {
   const mapContainer = document.querySelector("#deliveryMap");
   if (!delivery || !mapContainer) return;
+  const trackingStatus = document.querySelector("#deliveryTrackingStatus");
+  if (trackingStatus) trackingStatus.hidden = true;
   mapContainer.className = "delivery-map";
   mapContainer.innerHTML = "";
   if (!window.L) {
@@ -1639,7 +1756,10 @@ async function showDeliveryMap(delivery) {
   }
   try {
     const order = await api(`/api/orders/${delivery.order_id}`);
-    let coordinates = order.latitude && order.longitude ? { latitude: Number(order.latitude), longitude: Number(order.longitude) } : null;
+    let coordinates = order.latitude !== null && order.longitude !== null &&
+      Number.isFinite(Number(order.latitude)) && Number.isFinite(Number(order.longitude))
+      ? { latitude: Number(order.latitude), longitude: Number(order.longitude) }
+      : null;
     if (!coordinates && delivery.delivery_address) {
       coordinates = await api(`/api/external/geocode?address=${encodeURIComponent(delivery.delivery_address)}`).catch(() => null);
     }
@@ -1648,14 +1768,59 @@ async function showDeliveryMap(delivery) {
       mapContainer.innerHTML = `<div><strong>Location unavailable</strong><br><span>${escapeHtml(delivery.delivery_address || "Address unavailable")}</span></div>`;
       return;
     }
+    window.currentDeliveryMap?.remove();
     const leafletMap = window.L.map(mapContainer).setView([coordinates.latitude, coordinates.longitude], 13);
-    window.L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-      maxZoom: 19,
-      attribution: "&copy; OpenStreetMap contributors"
+    window.currentDeliveryMap = leafletMap;
+    const cartoTiles = window.L.tileLayer("/api/map-tiles/{z}/{x}/{y}.png", {
+      maxZoom: 20,
+      attribution: "&copy; OpenStreetMap contributors &copy; CARTO"
     }).addTo(leafletMap);
-    window.L.marker([coordinates.latitude, coordinates.longitude]).addTo(leafletMap)
-      .bindPopup(`<strong>Order #${delivery.order_id}</strong><br>${escapeHtml(delivery.delivery_address || "")}`)
-      .openPopup();
+    cartoTiles.on("tileerror", () => {
+      if (!leafletMap.hasLayer(cartoTiles)) return;
+      leafletMap.removeLayer(cartoTiles);
+      window.L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+        maxZoom: 19,
+        attribution: "&copy; OpenStreetMap contributors"
+      }).addTo(leafletMap);
+    });
+    const points = [];
+    const destination = window.L.marker([coordinates.latitude, coordinates.longitude], { title: "Customer destination" }).addTo(leafletMap)
+      .bindPopup(`<strong>Customer destination</strong><br>${escapeHtml(delivery.delivery_address || "")}`);
+    points.push([coordinates.latitude, coordinates.longitude]);
+
+    if (delivery.supplier_address) {
+      let supplier = await api(`/api/external/geocode?address=${encodeURIComponent(delivery.supplier_address)}`).catch(() => null);
+      if (!supplier) {
+        supplier = await api(`/api/external/geocode?address=${encodeURIComponent("Dagupan City, Pangasinan")}`).catch(() => null);
+      }
+      if (supplier) {
+        window.L.marker([supplier.latitude, supplier.longitude], { title: "Supplier" }).addTo(leafletMap)
+          .bindPopup(`<strong>Supplier area</strong><br>${escapeHtml(delivery.supplier_address)}`);
+        points.push([supplier.latitude, supplier.longitude]);
+      }
+    }
+    let hasRiderLocation = false;
+    if (delivery.current_latitude !== null && delivery.current_longitude !== null &&
+        Number.isFinite(Number(delivery.current_latitude)) && Number.isFinite(Number(delivery.current_longitude))) {
+      const rider = [Number(delivery.current_latitude), Number(delivery.current_longitude)];
+      window.L.marker(rider, { title: "Delivery rider" }).addTo(leafletMap)
+        .bindPopup(`<strong>${escapeHtml(delivery.personnel_name || "Delivery rider")}</strong><br>Live location`)
+        .openPopup();
+      points.push(rider);
+      hasRiderLocation = true;
+    }
+    if (points.length > 1) {
+      window.L.polyline(points, { color: "#245f46", weight: 4, opacity: .75 }).addTo(leafletMap);
+      leafletMap.fitBounds(points, { padding: [40, 40] });
+    }
+    if (!hasRiderLocation) destination.openPopup();
+    if (trackingStatus) {
+      trackingStatus.hidden = false;
+      trackingStatus.className = `tracking-status ${hasRiderLocation ? "live" : "waiting"}`;
+      trackingStatus.innerHTML = hasRiderLocation
+        ? `<strong>Live rider location active</strong><span>Last update: ${escapeHtml(delivery.location_updated_at || "just now")}</span>`
+        : `<strong>Waiting for rider location</strong><span>The assigned rider must enable live location sharing.</span>`;
+    }
   } catch (error) {
     mapContainer.className = "map-placeholder";
     mapContainer.innerHTML = `<div><strong>Map unavailable</strong><br><span>${escapeHtml(error.message)}</span></div>`;
@@ -1815,6 +1980,8 @@ async function renderProfile() {
 
 async function router() {
   stopStockRefresh();
+  stopDeliveryRefresh();
+  stopDeliveryWatch();
   const route = routeName();
   if (route === "login" || route === "register") {
     renderAuth(route);

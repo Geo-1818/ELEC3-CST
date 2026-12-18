@@ -21,3 +21,5 @@ services:
         sync: false
       - key: APP_BASE_URL
         sync: false
+      - key: CARTO_API_KEY
+        sync: false

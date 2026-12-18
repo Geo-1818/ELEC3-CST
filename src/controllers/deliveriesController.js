@@ -6,13 +6,13 @@ export function createDeliveriesController(db) {
   return {
     list(req, res, next) {
       let rows;
-      if (req.user.role === "admin") rows = db.prepare("SELECT d.*,u.name personnel_name,o.customer_id,o.supplier_id,o.delivery_address,o.status order_status FROM deliveries d JOIN orders o ON o.id=d.order_id LEFT JOIN users u ON u.id=d.personnel_id ORDER BY d.id").all();
+      if (req.user.role === "admin") rows = db.prepare("SELECT d.*,u.name personnel_name,o.customer_id,o.supplier_id,o.delivery_address,o.status order_status,s.address supplier_address FROM deliveries d JOIN orders o ON o.id=d.order_id LEFT JOIN users u ON u.id=d.personnel_id LEFT JOIN suppliers s ON s.id=o.supplier_id ORDER BY d.id").all();
       else if (req.user.role === "supplier") {
         const supplier = db.prepare("SELECT id FROM suppliers WHERE user_id=?").get(req.user.id);
         if (!supplier) return next(forbidden());
-        rows = db.prepare("SELECT d.*,u.name personnel_name,o.customer_id,o.supplier_id,o.delivery_address,o.status order_status FROM deliveries d JOIN orders o ON o.id=d.order_id LEFT JOIN users u ON u.id=d.personnel_id WHERE o.supplier_id=? ORDER BY d.id").all(supplier.id);
-      } else if (req.user.role === "customer") rows = db.prepare("SELECT d.*,u.name personnel_name,o.delivery_address,o.status order_status FROM deliveries d JOIN orders o ON o.id=d.order_id LEFT JOIN users u ON u.id=d.personnel_id WHERE o.customer_id=? ORDER BY d.id").all(req.user.id);
-      else if (req.user.role === "delivery") rows = db.prepare("SELECT d.*,u.name personnel_name,o.delivery_address,o.status order_status FROM deliveries d JOIN orders o ON o.id=d.order_id LEFT JOIN users u ON u.id=d.personnel_id WHERE d.personnel_id=? ORDER BY d.id").all(req.user.id);
+        rows = db.prepare("SELECT d.*,u.name personnel_name,o.customer_id,o.supplier_id,o.delivery_address,o.status order_status,s.address supplier_address FROM deliveries d JOIN orders o ON o.id=d.order_id LEFT JOIN users u ON u.id=d.personnel_id LEFT JOIN suppliers s ON s.id=o.supplier_id WHERE o.supplier_id=? ORDER BY d.id").all(supplier.id);
+      } else if (req.user.role === "customer") rows = db.prepare("SELECT d.*,u.name personnel_name,o.delivery_address,o.status order_status,s.address supplier_address FROM deliveries d JOIN orders o ON o.id=d.order_id LEFT JOIN users u ON u.id=d.personnel_id LEFT JOIN suppliers s ON s.id=o.supplier_id WHERE o.customer_id=? ORDER BY d.id").all(req.user.id);
+      else if (req.user.role === "delivery") rows = db.prepare("SELECT d.*,u.name personnel_name,o.delivery_address,o.status order_status,s.address supplier_address FROM deliveries d JOIN orders o ON o.id=d.order_id LEFT JOIN users u ON u.id=d.personnel_id LEFT JOIN suppliers s ON s.id=o.supplier_id WHERE d.personnel_id=? ORDER BY d.id").all(req.user.id);
       else return next(forbidden());
       res.json(rows);
     },
@@ -119,6 +119,31 @@ export function createDeliveriesController(db) {
         actorRole: req.user.role
       });
       res.json(db.prepare("SELECT d.*,o.status order_status FROM deliveries d JOIN orders o ON o.id=d.order_id WHERE d.order_id=?").get(orderId));
+    },
+    updateLocation(req, res, next) {
+      const orderId = Number(req.params.orderId);
+      const latitude = Number(req.body.latitude);
+      const longitude = Number(req.body.longitude);
+      if (req.body.latitude === null || req.body.longitude === null ||
+          !Number.isFinite(latitude) || latitude < -90 || latitude > 90 ||
+          !Number.isFinite(longitude) || longitude < -180 || longitude > 180) {
+        return next(badRequest("A valid latitude and longitude are required"));
+      }
+      const delivery = db.prepare("SELECT personnel_id,status FROM deliveries WHERE order_id=?").get(orderId);
+      if (!delivery) return next(notFound("Delivery"));
+      if (delivery.personnel_id !== req.user.id) return next(forbidden());
+      if (!["assigned", "picked_up", "in_transit"].includes(delivery.status)) {
+        return next(badRequest("Location can only be shared for an active delivery"));
+      }
+      db.prepare(`
+        UPDATE deliveries
+        SET current_latitude=?,current_longitude=?,location_updated_at=CURRENT_TIMESTAMP
+        WHERE order_id=?
+      `).run(latitude, longitude, orderId);
+      res.json(db.prepare(`
+        SELECT current_latitude,current_longitude,location_updated_at
+        FROM deliveries WHERE order_id=?
+      `).get(orderId));
     }
   };
 }

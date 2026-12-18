@@ -356,8 +356,9 @@ The application is deployed as a Render Node web service at [https://elec3-cst.o
 1. Connect the GitHub repository to Render and create a Blueprint/web service.
 2. Confirm Node 22 is selected and use the configured build command `npm install` and start command `npm start`.
 3. Configure the generated `JWT_SECRET`; set `APP_BASE_URL` to the deployed service URL.
-4. Add `XENDIT_SECRET_KEY` and `XENDIT_WEBHOOK_TOKEN` as private values only when sandbox payment tests are needed.
-5. Keep `XENDIT_MODE=sandbox`; never use production payment credentials for the case study.
+4. Leave `CARTO_API_KEY` blank for the public raster map. Add a private CARTO key only if your CARTO account requires authenticated tile requests.
+5. Add `XENDIT_SECRET_KEY` and `XENDIT_WEBHOOK_TOKEN` as private values only when sandbox payment tests are needed.
+6. Keep `XENDIT_MODE=sandbox`; never use production payment credentials for the case study.
 
 The server reads `process.env.PORT`, binds to `0.0.0.0`, opens a browser only for an interactive non-production local run, and automatically seeds when the database has no users. A Render free web service can sleep after 15 minutes without inbound traffic. The current [render.yaml](render.yaml) does not configure a persistent disk, so hosted SQLite data is not durable across restarts or redeploys; use persistent storage before relying on hosted records. Availability should be rechecked because a successful health check only confirms that the service was responding at the time.
 

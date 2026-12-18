@@ -15,6 +15,7 @@ import { createPaymentsRouter } from "./routes/payments.js";
 import { createReportsRouter } from "./routes/reports.js";
 import { createExternalRouter } from "./routes/external.js";
 import { createNotificationsRouter } from "./routes/notifications.js";
+import { createMapTilesRouter } from "./routes/mapTiles.js";
 import healthRouter from "./routes/health.js";
 import pagesRouter from "./routes/pages.js";
 
@@ -38,6 +39,7 @@ export function createApp(db) {
   app.use("/api/deliveries", createDeliveriesRouter(db));
   app.use("/api/payments", createPaymentsRouter(db));
   app.use("/api/notifications", createNotificationsRouter(db));
+  app.use("/api/map-tiles", createMapTilesRouter());
   app.use("/api/reports", createReportsRouter(db));
   app.use("/api/external", createExternalRouter());
   app.use(pagesRouter);

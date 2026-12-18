@@ -19,6 +19,7 @@ const clear = () => runTransaction(db, () => {
     DELETE FROM orders;
     DELETE FROM inventory_transactions;
     DELETE FROM inventory;
+    DELETE FROM harvest_records;
     DELETE FROM products;
     DELETE FROM suppliers;
     DELETE FROM categories;
@@ -89,6 +90,30 @@ const seed = () => runTransaction(db, () => {
   const insertPayment = db.prepare("INSERT INTO payments (order_id,provider,provider_reference,amount,currency,status) VALUES (?,?,?,?,?,?)");
   const deliveryIds = db.prepare("SELECT id FROM users WHERE role='delivery'").all().map((row) => row.id);
   const productRows = db.prepare("SELECT id, supplier_id, price FROM products").all();
+
+  const insertHarvest = db.prepare(
+    "INSERT INTO harvest_records (product_id,harvest_date,quantity,catch_difficulty,market_price) VALUES (?,?,?,?,?)"
+  );
+  const now = new Date();
+  for (let productIndex = 0; productIndex < productRows.length; productIndex++) {
+    const product = productRows[productIndex];
+    for (let monthOffset = 11; monthOffset >= 0; monthOffset--) {
+      const date = new Date(now.getFullYear(), now.getMonth() - monthOffset, 15);
+      const month = date.getMonth() + 1;
+      const difficulty = month >= 5 && month <= 10
+        ? 4 + ((productIndex + monthOffset) % 2)
+        : 2 + ((productIndex + monthOffset) % 2);
+      const quantity = 25 + ((productIndex * 7 + monthOffset * 3) % 45);
+      const marketPrice = Number(product.price) * (1 + (difficulty - 2) * 0.06);
+      insertHarvest.run(
+        product.id,
+        `${date.getFullYear()}-${String(month).padStart(2, "0")}-15`,
+        quantity,
+        difficulty,
+        Number(marketPrice.toFixed(2))
+      );
+    }
+  }
 
   for (let i = 1; i <= 24; i++) {
     const product = productRows[(i - 1) % productRows.length];

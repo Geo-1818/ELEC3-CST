@@ -100,7 +100,18 @@ export function initializeSchema(db) {
       distance_km REAL,
       estimated_minutes INTEGER,
       assigned_at TEXT,
-      delivered_at TEXT
+      delivered_at TEXT,
+      current_latitude REAL,
+      current_longitude REAL,
+      location_updated_at TEXT
+    );
+    CREATE TABLE IF NOT EXISTS harvest_records (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      product_id INTEGER NOT NULL REFERENCES products(id),
+      harvest_date TEXT NOT NULL,
+      quantity INTEGER NOT NULL CHECK(quantity > 0),
+      catch_difficulty INTEGER NOT NULL CHECK(catch_difficulty BETWEEN 1 AND 5),
+      market_price REAL NOT NULL CHECK(market_price >= 0)
     );
     CREATE TABLE IF NOT EXISTS payments (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -151,6 +162,13 @@ export function initializeSchema(db) {
   if (!orderColumns.includes("inventory_deducted")) {
     db.exec("ALTER TABLE orders ADD COLUMN inventory_deducted INTEGER NOT NULL DEFAULT 0");
     db.exec("UPDATE orders SET inventory_deducted=1 WHERE status IN ('confirmed','preparing','ready','assigned','in_transit','delivered')");
+  }
+  const deliveryColumns = db.prepare("PRAGMA table_info(deliveries)").all().map((column) => column.name);
+  for (const column of ["current_latitude", "current_longitude", "location_updated_at"]) {
+    if (!deliveryColumns.includes(column)) {
+      const type = column === "location_updated_at" ? "TEXT" : "REAL";
+      db.exec(`ALTER TABLE deliveries ADD COLUMN ${column} ${type}`);
+    }
   }
   migrateSeedFishCategories(db);
 }

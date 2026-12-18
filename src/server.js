@@ -2,6 +2,9 @@ import { openDatabase, initializeSchema } from "./db/database.js";
 import { createApp } from "./app.js";
 import { getJwtSecret } from "./middleware/auth.js";
 import { spawn } from "node:child_process";
+import fs from "node:fs";
+
+if (fs.existsSync(".env")) process.loadEnvFile(".env");
 
 getJwtSecret();
 

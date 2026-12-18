@@ -303,6 +303,26 @@ test("customer can only see own deliveries", async () => {
   assert.equal(deliveries[0].delivery_address, "Test Address");
 });
 
+test("assigned rider can share a live location for customer tracking", async () => {
+  const riderId = Number(db.prepare("INSERT INTO users (name,email,password_hash,role) VALUES (?,?,?,?)")
+    .run("Live Rider", "live-rider@test.local", "hash", "delivery").lastInsertRowid);
+  const orderId = Number(db.prepare("INSERT INTO orders (customer_id,supplier_id,delivery_address) VALUES (?,?,?)")
+    .run(1, 1, "Live Tracking Address").lastInsertRowid);
+  db.prepare("INSERT INTO deliveries (order_id,personnel_id,status) VALUES (?,?,'in_transit')")
+    .run(orderId, riderId);
+  const riderToken = jwt.sign({ id: riderId, role: "delivery" }, process.env.JWT_SECRET);
+  const response = await fetch(`${baseUrl}/api/deliveries/${orderId}/location`, {
+    method: "PATCH",
+    headers: { Authorization: `Bearer ${riderToken}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ latitude: 16.043, longitude: 120.333 })
+  });
+  assert.equal(response.status, 200);
+  const location = await response.json();
+  assert.equal(location.current_latitude, 16.043);
+  assert.equal(location.current_longitude, 120.333);
+  assert.ok(location.location_updated_at);
+});
+
 test("customer can confirm receipt only for their own active delivery", async () => {
   const ownOrderId = Number(db.prepare("INSERT INTO orders (customer_id,supplier_id,delivery_address) VALUES (?,?,?)")
     .run(1, 1, "Customer delivery").lastInsertRowid);
@@ -735,6 +755,25 @@ test("fish price outlook forecasts from delivered price history and validates th
     headers: { Authorization: `Bearer ${customerToken}` }
   });
   assert.equal(unauthorizedResponse.status, 403);
+});
+
+test("harvest report identifies the most harvested fish and difficult season", async () => {
+  const adminToken = jwt.sign({ id: 2, role: "admin" }, process.env.JWT_SECRET);
+  const headers = { Authorization: `Bearer ${adminToken}` };
+  const insertHarvest = db.prepare(`
+    INSERT INTO harvest_records (product_id,harvest_date,quantity,catch_difficulty,market_price)
+    VALUES (1,?,?,?,?)
+  `);
+  insertHarvest.run("2026-01-15", 10, 2, 100);
+  insertHarvest.run("2026-07-15", 10, 5, 150);
+
+  const response = await fetch(`${baseUrl}/api/reports/harvest-and-season`, { headers });
+  assert.equal(response.status, 200);
+  const report = await response.json();
+  assert.equal(report.difficultSeason.name, "Wet season");
+  assert.equal(report.difficultSeason.averageDifficulty, 5);
+  assert.equal(report.difficultSeason.priceIncreasePercent, 50);
+  assert.equal(report.monthly.find((month) => month.month === "2026-07").topFish, "Test Bangus");
 });
 
 test("order report downloads as CSV for an administrator", async () => {

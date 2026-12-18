@@ -86,6 +86,101 @@ export function createReportsController(db) {
         products
       });
     },
+    harvestAndSeason(req, res, next) {
+      const supplier = req.user.role === "supplier"
+        ? db.prepare("SELECT id FROM suppliers WHERE user_id=?").get(req.user.id)
+        : null;
+      if (req.user.role === "supplier" && !supplier) return next(forbidden());
+
+      const records = db.prepare(`
+        SELECT p.id AS product_id,p.name,p.unit,p.price AS listing_price,
+          h.harvest_date,h.quantity,h.catch_difficulty,h.market_price
+        FROM harvest_records h
+        JOIN products p ON p.id=h.product_id
+        WHERE ? IS NULL OR p.supplier_id=?
+        ORDER BY h.harvest_date DESC,p.name COLLATE NOCASE
+      `).all(supplier?.id ?? null, supplier?.id ?? null);
+
+      const monthMap = new Map();
+      const seasonMap = new Map([
+        ["Dry season", { totalQuantity: 0, difficultyTotal: 0, priceTotal: 0, recordCount: 0 }],
+        ["Wet season", { totalQuantity: 0, difficultyTotal: 0, priceTotal: 0, recordCount: 0 }]
+      ]);
+      const seasonForMonth = (month) => month >= 5 && month <= 10 ? "Wet season" : "Dry season";
+      const monthLabel = (monthKey) => new Date(`${monthKey}-01T00:00:00Z`)
+        .toLocaleDateString("en-PH", { month: "short", year: "numeric", timeZone: "UTC" });
+
+      for (const record of records) {
+        const monthKey = record.harvest_date.slice(0, 7);
+        const month = monthMap.get(monthKey) || {
+          month: monthKey,
+          label: monthLabel(monthKey),
+          products: new Map()
+        };
+        const product = month.products.get(record.product_id) || {
+          productId: record.product_id,
+          name: record.name,
+          unit: record.unit,
+          quantity: 0,
+          difficultyTotal: 0,
+          priceTotal: 0,
+          recordCount: 0
+        };
+        product.quantity += record.quantity;
+        product.difficultyTotal += record.catch_difficulty * record.quantity;
+        product.priceTotal += record.market_price * record.quantity;
+        product.recordCount += record.quantity;
+        month.products.set(record.product_id, product);
+        monthMap.set(monthKey, month);
+
+        const season = seasonMap.get(seasonForMonth(Number(monthKey.slice(5, 7))));
+        season.totalQuantity += record.quantity;
+        season.difficultyTotal += record.catch_difficulty * record.quantity;
+        season.priceTotal += record.market_price * record.quantity;
+        season.recordCount += record.quantity;
+      }
+
+      const monthly = [...monthMap.entries()]
+        .sort(([a], [b]) => b.localeCompare(a))
+        .map(([, month]) => {
+          const products = [...month.products.values()].map((product) => ({
+            productId: product.productId,
+            name: product.name,
+            unit: product.unit,
+            quantity: product.quantity,
+            averageDifficulty: roundToCents(product.difficultyTotal / product.recordCount),
+            averagePrice: roundToCents(product.priceTotal / product.recordCount)
+          }));
+          const top = products.sort((a, b) => b.quantity - a.quantity)[0];
+          return { month: month.month, label: month.label, topFish: top?.name || null, unit: top?.unit || "kg", quantity: top?.quantity || 0, averageDifficulty: top?.averageDifficulty || null, averagePrice: top?.averagePrice || null, products };
+        });
+
+      const seasons = [...seasonMap.entries()].map(([name, values]) => ({
+        name,
+        totalQuantity: values.totalQuantity,
+        averageDifficulty: values.recordCount ? roundToCents(values.difficultyTotal / values.recordCount) : null,
+        averagePrice: values.recordCount ? roundToCents(values.priceTotal / values.recordCount) : null,
+        recordCount: values.recordCount
+      }));
+      const difficultSeason = seasons
+        .filter((season) => season.averageDifficulty !== null)
+        .sort((a, b) => b.averageDifficulty - a.averageDifficulty)[0] || null;
+      const easySeason = seasons.find((season) => season.name !== difficultSeason?.name && season.averagePrice !== null);
+      const priceIncreasePercent = difficultSeason?.averagePrice && easySeason?.averagePrice
+        ? roundToCents(((difficultSeason.averagePrice - easySeason.averagePrice) / easySeason.averagePrice) * 100)
+        : null;
+
+      res.json({
+        monthly,
+        seasons,
+        difficultSeason: difficultSeason ? {
+          name: difficultSeason.name,
+          averageDifficulty: difficultSeason.averageDifficulty,
+          averagePrice: difficultSeason.averagePrice,
+          priceIncreasePercent
+        } : null
+      });
+    },
     async ordersCsv(req, res, next) {
       try {
         const supplier = req.user.role === "supplier"

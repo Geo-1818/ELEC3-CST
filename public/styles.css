@@ -596,6 +596,25 @@ tbody tr:hover td { background: #fbfcfb; }
 .assigned-rider small { color: var(--muted); font-size: 11px; }
 .map-placeholder { min-height: 280px; display: grid; place-items: center; border: 1px solid var(--line); border-radius: 10px; background: #edf4ef; color: var(--muted); text-align: center; font-size: 13px; }
 .delivery-map { height: 280px; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.tracking-status { display: grid; gap: 4px; margin-top: 10px; border-radius: 9px; padding: 10px 12px; font-size: 11px; }
+.tracking-status strong { font-size: 12px; }
+.tracking-status span { color: var(--muted); }
+.tracking-status.live { border: 1px solid #b8d7c7; background: #edf8f2; }
+.tracking-status.waiting { border: 1px solid #ead6b7; background: #fff8ea; }
+.delivery-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.harvest-panel { margin-bottom: 18px; }
+.harvest-content { padding: 0 18px 18px; }
+.season-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; margin-bottom: 12px; }
+.season-card { display: grid; gap: 5px; border: 1px solid var(--line); border-radius: 10px; background: rgba(255,255,255,.48); padding: 13px; }
+.season-card.difficult { border-color: #e1b58f; background: #fff8f0; }
+.season-card span { color: var(--muted); font-size: 11px; font-weight: 800; text-transform: uppercase; }
+.season-card strong { font-size: 15px; }
+.season-card small { color: var(--muted); font-size: 11px; }
+.season-insight { display: grid; gap: 4px; margin-bottom: 12px; border-left: 4px solid #ca7d3f; border-radius: 8px; background: #fff5eb; padding: 12px 14px; }
+.season-insight strong { font-size: 12px; }
+.season-insight span { color: var(--muted); font-size: 11px; line-height: 1.5; }
+.harvest-table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; }
+.harvest-table-wrap table { min-width: 720px; }
 
 @media (max-width: 1180px) {
   .metric-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
@@ -612,6 +631,7 @@ tbody tr:hover td { background: #fbfcfb; }
   .topbar-title { display: none; }
   .panel-grid, .cart-layout { grid-template-columns: 1fr; }
   .analytics-charts { grid-template-columns: 1fr; }
+  .season-grid { grid-template-columns: 1fr; }
   .fish-price-head { align-items: stretch; flex-direction: column; }
   .fish-price-control { width: 100%; }
   .product-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
