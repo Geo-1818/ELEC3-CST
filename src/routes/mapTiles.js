@@ -15,11 +15,16 @@ export function createMapTilesRouter() {
       return next(new HttpError(400, "Invalid map tile coordinates", "VALIDATION_ERROR"));
     }
 
-    const url = new URL(`https://tile.openstreetmap.org/${z}/${x}/${y}.png`);
+    const url = new URL(`https://basemaps.cartocdn.com/light_all/${z}/${x}/${y}.png`);
+    const apiKey = process.env.CARTO_API_KEY?.trim();
+    if (apiKey) url.searchParams.set("api_key", apiKey);
 
     try {
       const response = await fetch(url, {
-        headers: { "User-Agent": "FishTrackerCaseStudy/1.0" },
+        headers: {
+          "Accept": "image/png",
+          "User-Agent": "FishTrackerCaseStudy/1.0"
+        },
         signal: AbortSignal.timeout(5000)
       });
       if (!response.ok) {

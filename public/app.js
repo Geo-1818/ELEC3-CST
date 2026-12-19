@@ -1768,16 +1768,16 @@ async function showDeliveryMap(delivery) {
     window.currentDeliveryMap?.remove();
     const leafletMap = window.L.map(mapContainer).setView([coordinates.latitude, coordinates.longitude], 13);
     window.currentDeliveryMap = leafletMap;
-    const cartoTiles = window.L.tileLayer("/api/map-tiles/{z}/{x}/{y}.png?v=2", {
+    const cartoTiles = window.L.tileLayer("/api/map-tiles/{z}/{x}/{y}.png?v=3", {
       maxZoom: 20,
-      attribution: "&copy; OpenStreetMap contributors"
+      attribution: "&copy; OpenStreetMap contributors &copy; CARTO"
     }).addTo(leafletMap);
     cartoTiles.on("tileerror", () => {
       if (!leafletMap.hasLayer(cartoTiles)) return;
       leafletMap.removeLayer(cartoTiles);
-      window.L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      window.L.tileLayer("https://basemaps.cartocdn.com/light_all/{z}/{x}/{y}.png", {
         maxZoom: 19,
-        attribution: "&copy; OpenStreetMap contributors"
+        attribution: "&copy; OpenStreetMap contributors &copy; CARTO"
       }).addTo(leafletMap);
     });
     const points = [];
