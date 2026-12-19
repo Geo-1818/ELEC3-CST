@@ -483,7 +483,7 @@ async function renderDashboard() {
   target.innerHTML = `
     <div class="page-head"><div><h1>Dashboard</h1><p>Overview of current seafood operations</p></div></div>
     <div id="dashboardMetrics" class="metric-grid"></div>
-    ${["customer", "supplier"].includes(state.user.role) ? `<div id="roleAnalytics"></div>` : ""}
+    ${["customer", "supplier", "delivery"].includes(state.user.role) ? `<div id="roleAnalytics"></div>` : ""}
     ${["admin", "supplier"].includes(state.user.role) ? `
       <section class="panel fish-price-panel">
         <div class="panel-head fish-price-head">
@@ -541,6 +541,36 @@ async function renderDashboard() {
       recent.innerHTML = orderTable(orders.slice(0, 8));
       recent.closest(".panel-grid").classList.add("single-panel");
       document.querySelector("#lowStock").closest(".panel").hidden = true;
+    } else if (state.user.role === "delivery") {
+      const [orders, deliveries] = await Promise.all([
+        api("/api/orders"),
+        api("/api/deliveries")
+      ]);
+      const deliveredOrders = orders.filter((order) =>
+        order.status === "delivered" || order.delivery_status === "delivered"
+      );
+      const activeDeliveries = deliveries.filter((delivery) =>
+        ["assigned", "picked_up", "in_transit"].includes(delivery.status)
+      );
+      const completionBase = orders.filter((order) =>
+        !["cancelled", "rejected"].includes(order.status)
+      ).length;
+      const completionRate = completionBase
+        ? Math.round((deliveredOrders.length / completionBase) * 100)
+        : 0;
+      metrics.innerHTML = metricCard("▤", orders.length, "Assigned orders")
+        + metricCard("◈", activeDeliveries.length, "Active deliveries")
+        + metricCard("✓", deliveredOrders.length, "Delivered")
+        + metricCard("◷", `${completionRate}%`, "Completion rate");
+      document.querySelector("#roleAnalytics").innerHTML = renderDeliveryAnalytics(deliveries, orders);
+      recent.closest(".panel").querySelector("h2").textContent = "Delivered orders";
+      recent.innerHTML = orderTable(deliveredOrders.slice(0, 8));
+      const lowStockPanel = document.querySelector("#lowStock").closest(".panel");
+      lowStockPanel.querySelector("h2").textContent = "Delivered products";
+      const deliveredDetails = await Promise.all(deliveredOrders.map((order) =>
+        api(`/api/orders/${order.id}`)
+      ));
+      document.querySelector("#lowStock").innerHTML = renderDeliveredProducts(deliveredDetails);
     } else {
       const [summary, orders, inventory, users] = await Promise.all([
         api("/api/reports/summary"),
@@ -566,10 +596,98 @@ async function renderDashboard() {
         const suppliers = users.filter((user) => user.role === "supplier").length;
         metrics.insertAdjacentHTML("beforeend", metricCard("◎", users.length, "Users") + metricCard("◇", suppliers, "Suppliers") + metricCard("◉", customers, "Customers"));
       }
+
     }
   } catch (error) {
     metrics.innerHTML = `<div class="form-alert">${escapeHtml(error.message)}</div>`;
   }
+}
+
+function renderDeliveryAnalytics(deliveries, orders) {
+  const deliveredOrders = orders.filter((order) =>
+    order.status === "delivered" || order.delivery_status === "delivered"
+  );
+  const activeDeliveries = deliveries.filter((delivery) =>
+    ["assigned", "picked_up", "in_transit"].includes(delivery.status)
+  );
+  const failedDeliveries = deliveries.filter((delivery) => delivery.status === "failed").length;
+  const completionBase = orders.filter((order) =>
+    !["cancelled", "rejected"].includes(order.status)
+  ).length;
+  const completionRate = completionBase
+    ? Math.round((deliveredOrders.length / completionBase) * 100)
+    : 0;
+  const statusCounts = new Map();
+  for (const delivery of deliveries) {
+    statusCounts.set(delivery.status, (statusCounts.get(delivery.status) || 0) + 1);
+  }
+  const statusBars = [...statusCounts.entries()].sort((a, b) => b[1] - a[1]).map(([status, count]) => `
+    <div class="status-bar-row">
+      <span>${escapeHtml(statusLabel(status))}</span><div class="status-bar-track"><span class="status-bar-fill ${escapeHtml(status)}" style="width:${Math.max(8, (count / Math.max(deliveries.length, 1)) * 100)}%"></span></div><strong>${count}</strong>
+    </div>`).join("");
+  const now = new Date();
+  const months = Array.from({ length: 6 }, (_, index) => {
+    const date = new Date(now.getFullYear(), now.getMonth() - (5 - index), 1);
+    return {
+      key: `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`,
+      label: date.toLocaleDateString("en", { month: "short" }),
+      count: 0
+    };
+  });
+  const monthlyValues = new Map(months.map((month) => [month.key, month]));
+  for (const order of deliveredOrders) {
+    const month = monthlyValues.get(String(order.created_at || "").slice(0, 7));
+    if (month) month.count += 1;
+  }
+  const maxMonthValue = Math.max(...months.map((month) => month.count), 1);
+  return `<section class="analytics-section" aria-labelledby="deliveryAnalyticsTitle">
+    <div class="analytics-heading">
+      <div><span class="analytics-eyebrow">DELIVERY PERFORMANCE</span><h2 id="deliveryAnalyticsTitle">Delivery analysis</h2><p>Track completion, current workload, and delivery outcomes.</p></div>
+      <span class="analytics-period">Last 6 months</span>
+    </div>
+    <div class="analytics-metrics">
+      <article class="analytics-metric"><span>Completed deliveries</span><strong>${deliveredOrders.length}</strong><small>Delivered to customers</small></article>
+      <article class="analytics-metric"><span>Active workload</span><strong>${activeDeliveries.length}</strong><small>Assigned or in transit</small></article>
+      <article class="analytics-metric"><span>Completion rate</span><strong>${completionRate}%</strong><small>${failedDeliveries} failed deliver${failedDeliveries === 1 ? "y" : "ies"}</small></article>
+    </div>
+    <div class="analytics-charts">
+      <article class="analytics-card">
+        <div class="analytics-card-head"><div><h3>Delivered orders by month</h3><p>Completed deliveries only</p></div><span class="analytics-card-icon">▥</span></div>
+        <div class="monthly-chart" role="img" aria-label="Delivered orders by month for the last six months">
+          ${months.map((month) => `<div class="monthly-column"><strong>${month.count || "—"}</strong><div class="monthly-bar-track"><span style="height:${month.count ? Math.max(8, (month.count / maxMonthValue) * 100) : 2}%"></span></div><small>${month.label}</small></div>`).join("")}
+        </div>
+      </article>
+      <article class="analytics-card">
+        <div class="analytics-card-head"><div><h3>Delivery status</h3><p>${deliveries.length} assigned ${deliveries.length === 1 ? "delivery" : "deliveries"}</p></div><span class="analytics-card-icon">◷</span></div>
+        ${statusBars ? `<div class="status-bars">${statusBars}</div>` : `<div class="analytics-empty">No delivery records available.</div>`}
+      </article>
+    </div>
+  </section>`;
+}
+
+function renderDeliveredProducts(deliveredDetails) {
+  const products = new Map();
+  for (const detail of deliveredDetails) {
+    for (const item of detail.items || []) {
+      const key = String(item.name || "Unknown product");
+      const current = products.get(key) || {
+        name: key,
+        quantity: 0,
+        orders: new Set(),
+        value: 0
+      };
+      current.quantity += Number(item.quantity || 0);
+      current.orders.add(detail.id);
+      current.value += Number(item.subtotal || 0);
+      products.set(key, current);
+    }
+  }
+  const rows = [...products.values()].sort((a, b) => b.quantity - a.quantity);
+  if (!rows.length) return `<div class="empty">No delivered product data available.</div>`;
+  return `<div class="table-wrap"><table><thead><tr><th>Product</th><th>Quantity</th><th>Orders</th><th>Delivered value</th></tr></thead><tbody>
+    ${rows.map((product) => `
+      <tr><td><strong>${escapeHtml(product.name)}</strong></td><td>${product.quantity}</td><td>${product.orders.size}</td><td>${peso(product.value)}</td></tr>`).join("")}
+  </tbody></table></div>`;
 }
 
 async function loadHarvestSeason() {
